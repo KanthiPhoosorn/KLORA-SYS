@@ -98,7 +98,7 @@ export async function createClaim(n: NewClaim): Promise<{ id: string; token: str
   const title = `มีผู้แจ้งปัญหาสินค้า ${id}`;
   const body = `ล็อต ${n.batch.id} · ${causeLabel(n.cause)}`;
   await bell(() => addNotification({ supplierId: n.batch.supplierId, kind: "warning", title, body }));
-  if (n.carrierOrg) await bell(() => addOrgNotification(n.carrierOrg!, { kind: "warning", title, body }));
+  if (n.carrierOrg) await bell(() => addOrgNotification(n.carrierOrg!, { kind: "warning", title, body, branchId: n.batch.branchId }));
   await bell(() => addKynNotification({ kind: "warning", title, body }));
   return { id, token, photos: photoIds.length };
 }
@@ -161,7 +161,8 @@ const eid = () => `CE-${randomBytes(6).toString("hex").toUpperCase()}`;
 /** Bells for the parties of a case, except the one who just acted (the claimant is not a party with a bell). */
 export async function notifyClaimParties(claim: Pick<ClaimRow, "id" | "supplierId" | "carrierOrg" | "batchId">, exceptRole: string, title: string, body: string) {
   if (exceptRole !== "supplier") await bell(() => addNotification({ supplierId: claim.supplierId, kind: "info", title, body }));
-  if (exceptRole !== "logistic" && claim.carrierOrg) await bell(() => addOrgNotification(claim.carrierOrg!, { kind: "info", title, body }));
+  // about one lot: the carrier bell goes to that lot's branch (and head office), not to every branch of the company
+  if (exceptRole !== "logistic" && claim.carrierOrg) await bell(async () => addOrgNotification(claim.carrierOrg!, { kind: "info", title, body, branchId: (await getBatch(claim.batchId))?.branchId }));
   if (exceptRole !== "kyn") await bell(() => addKynNotification({ kind: "info", title, body }));
 }
 

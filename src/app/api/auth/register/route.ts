@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { addSupplier, addUser, getUserByLogin } from "@/lib/store";
 import { hashPassword, setSessionCookie } from "@/lib/auth";
+import { accountGate, addLinkedRow, rememberView } from "@/lib/accounts";
 import { provinceFromAddress } from "@/lib/geo";
 import { clientIp, rateLimit, tooMany } from "@/lib/rate-limit";
 import type { SupplierInput } from "@/lib/types";
@@ -55,23 +56,32 @@ export async function POST(req: Request) {
   const username = s("username");
   const password = s("password");
   const confirm = s("confirmPassword");
-  if (!email || !username || !password) {
+  if (!email) {
     return NextResponse.json({ error: "กรอกอีเมล ชื่อผู้ใช้ และรหัสผ่าน" }, { status: 400 });
   }
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     return NextResponse.json({ error: "อีเมลไม่ถูกต้อง" }, { status: 400 });
   }
-  if (password.length < 8) {
-    return NextResponse.json({ error: "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร" }, { status: 400 });
-  }
-  if (password !== confirm) {
-    return NextResponse.json({ error: "รหัสผ่านและการยืนยันไม่ตรงกัน" }, { status: 400 });
-  }
-  if ((await getUserByLogin(email)) || (await getUserByLogin(username))) {
-    return NextResponse.json(
-      { error: "อีเมลหรือชื่อผู้ใช้นี้ถูกใช้แล้ว" },
-      { status: 409 },
-    );
+  // an email that already has an account adds this role to it (after the old password, or a session on that account)
+  const gate = await accountGate(req, { email, role: "supplier", existingPassword: s("existingPassword") });
+  if (gate.kind === "refuse") return gate.res;
+  const linkRoot = gate.kind === "link" ? gate.root : null;
+  if (!linkRoot) {
+    if (!username || !password) {
+      return NextResponse.json({ error: "กรอกอีเมล ชื่อผู้ใช้ และรหัสผ่าน" }, { status: 400 });
+    }
+    if (password.length < 8) {
+      return NextResponse.json({ error: "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร" }, { status: 400 });
+    }
+    if (password !== confirm) {
+      return NextResponse.json({ error: "รหัสผ่านและการยืนยันไม่ตรงกัน" }, { status: 400 });
+    }
+    if ((await getUserByLogin(email)) || (await getUserByLogin(username))) {
+      return NextResponse.json(
+        { error: "อีเมลหรือชื่อผู้ใช้นี้ถูกใช้แล้ว" },
+        { status: 409 },
+      );
+    }
   }
 
   // GPS may arrive as "lat, lng" in a single field.
@@ -130,16 +140,14 @@ export async function POST(req: Request) {
   if (link) await useCarrierLink(link.token);
   await queueResourceOthers(resLines, { supplierId: supplier.id });
   await queueProductOthers(supplier.flowerTypes, { supplierId: supplier.id });
-  const { hash, salt } = hashPassword(password);
-  const user = await addUser({
-    role: "supplier",
-    supplierId: supplier.id,
-    email,
-    username,
-    passwordHash: hash,
-    salt,
-  });
+  const user = linkRoot
+    ? await addLinkedRow(linkRoot, { role: "supplier", supplierId: supplier.id })
+    : await (async () => {
+        const { hash, salt } = hashPassword(password);
+        return addUser({ role: "supplier", supplierId: supplier.id, email, username, passwordHash: hash, salt });
+      })();
   await setSessionCookie(user.id);
+  await rememberView("supplier");
 
   // Note: a real confirmation email would be sent here (stubbed for the demo).
   return NextResponse.json({ supplier, userId: user.id }, { status: 201 });

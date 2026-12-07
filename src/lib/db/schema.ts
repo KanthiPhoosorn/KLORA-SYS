@@ -237,6 +237,7 @@ export const users = pgTable("users", {
   createdAt: text("created_at").notNull(),
   status: text("status").$type<"active" | "suspended">(), // null = active (legacy rows)
   branchId: text("branch_id"), // logistic accounts: their branch (→ logistic_branches.id)
+  accountId: text("account_id"), // null = root (login) row of the account; else the root row this role row is linked to
 });
 
 // Logistic companies and their branches (scripts/add-logistic-orgs.ts, doc tab "Logistic" 17 Oct 2026).
@@ -315,6 +316,7 @@ export const notifications = pgTable("notifications", {
   read: boolean("read"),
   orgCode: text("org_code"), // a bell row for a carrier org (audience "org"), scripts/add-claims.ts
   audience: text("audience").$type<"org" | "kyn">(), // null = a legacy farm row
+  branchId: text("branch_id"), // a carrier row about one lot / claim: the lot's carrier branch (null = whole company)
 });
 
 export const prints = pgTable("prints", {

@@ -51,6 +51,9 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
   const [error, setError] = useState<string | null>(null);
   const [showPw, setShowPw] = useState(false);
   const [showPw2, setShowPw2] = useState(false);
+  // the email already has a Corta account: ask for its old password instead of a new username and password
+  const [existing, setExisting] = useState(false);
+  const [oldPw, setOldPw] = useState("");
 
   const [f, setF] = useState({
     username: "", email: "", password: "", confirmPassword: "",
@@ -88,13 +91,17 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
     setError(null);
     const e: Partial<Record<keyof typeof f, string>> = {};
     if (step === 0) {
-      if (!f.username.trim()) e.username = "กรุณากรอกชื่อผู้ใช้";
+      if (!existing && !f.username.trim()) e.username = "กรุณากรอกชื่อผู้ใช้";
       if (!f.email.trim()) e.email = "กรุณากรอกอีเมล";
       else if (!EMAIL_RE.test(f.email.trim())) e.email = "รูปแบบอีเมลไม่ถูกต้อง";
-      if (!f.password) e.password = "กรุณากรอกรหัสผ่าน";
-      else if (f.password.length < 8) e.password = "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร";
-      if (!f.confirmPassword) e.confirmPassword = "กรุณายืนยันรหัสผ่าน";
-      else if (f.password !== f.confirmPassword) e.confirmPassword = "รหัสผ่านไม่ตรงกัน";
+      if (existing) {
+        if (!oldPw) { setError("กรุณากรอกรหัสผ่านบัญชีเดิม"); return; }
+      } else {
+        if (!f.password) e.password = "กรุณากรอกรหัสผ่าน";
+        else if (f.password.length < 8) e.password = "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร";
+        if (!f.confirmPassword) e.confirmPassword = "กรุณายืนยันรหัสผ่าน";
+        else if (f.password !== f.confirmPassword) e.confirmPassword = "รหัสผ่านไม่ตรงกัน";
+      }
     }
     if (step === 1) {
       if (!f.farmName.trim()) e.farmName = "กรุณากรอกชื่อแหล่งผลิต";
@@ -117,10 +124,11 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
     try {
       const res = await fetch("/api/auth/register", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...f, ...resourcePayload(resUse, yieldTargets(cleanGroups)), flowerType: cleanGroups[0]?.type ?? f.flowerType, varieties, flowerTypes: cleanGroups, certifications: skipCerts ? [] : certPayload(certs), via, carrierLink: linkToken }),
+        body: JSON.stringify({ ...f, ...resourcePayload(resUse, yieldTargets(cleanGroups)), flowerType: cleanGroups[0]?.type ?? f.flowerType, varieties, flowerTypes: cleanGroups, certifications: skipCerts ? [] : certPayload(certs), via, carrierLink: linkToken, ...(existing ? { existingPassword: oldPw } : {}) }),
       });
       const data = await res.json();
       if (res.status === 429) wait.start(retryAfterOf(res, data));
+      if (!res.ok && data.code === "ACCOUNT_EXISTS") { setExisting(true); setOldPw(""); setStep(0); setBusy(false); return; } // back to the account step, which now asks for the old password
       if (!res.ok) throw new Error(data.error || "สมัครไม่สำเร็จ");
       // certificate files picked during sign-up go up now that the account exists (it can be redone later)
       if (!skipCerts) for (const [i, c] of certs.entries()) {
@@ -146,12 +154,25 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
               <h1 className="text-[32px] font-semibold leading-[38px] text-black">สมัครสมาชิก</h1>
               <p className="text-[12px] text-black">สวัสดี! กรอกข้อมูลของคุณเพื่อสมัครสมาชิก</p>
             </div>
+            {existing ? null : (
+              <>
             <Field label={<>ชื่อผู้ใช้{req}</>} error={errs.username}>
               <input value={f.username} onChange={set("username")} placeholder="กรอกชื่อผู้ใช้ของคุณ" className={ic("username")} />
             </Field>
+              </>
+            )}
             <Field label={<>อีเมล{req}</>} error={errs.email}>
-              <input value={f.email} onChange={set("email")} type="email" placeholder="example@gmail.com" className={ic("email")} />
+              <input value={f.email} onChange={(e) => { set("email")(e); setExisting(false); }} type="email" placeholder="example@gmail.com" className={ic("email")} />
             </Field>
+            {existing ? (
+              <div className="space-y-3 rounded-[5px] bg-brand-pink-light px-3 py-3">
+                <p className="text-[12px] leading-[18px] text-[#c1006e]">อีเมลนี้มีบัญชี Corta อยู่แล้ว ใส่รหัสผ่านของบัญชีเดิมเพื่อเพิ่มบทบาทนี้เข้าบัญชีเดียวกัน ไม่ต้องตั้งชื่อผู้ใช้และรหัสผ่านใหม่</p>
+                <Field label={<>รหัสผ่านบัญชีเดิม{req}</>}>
+                  <input value={oldPw} onChange={(e) => setOldPw(e.target.value)} type="password" autoComplete="current-password" placeholder="รหัสผ่านที่ใช้เข้าสู่ระบบอยู่" className={inputCls} />
+                </Field>
+              </div>
+            ) : (
+              <>
             <Field label={<>รหัสผ่าน{req}</>} error={errs.password}>
               <div className={"flex items-center rounded-[5px] border bg-white px-[15px] " + (errs.password ? "border-[#ee443f]" : "border-gray-300")}>
                 <input value={f.password} onChange={set("password")} type={showPw ? "text" : "password"} placeholder="สร้างรหัสผ่านของคุณ" className="w-full bg-transparent py-[10px] text-[12px] outline-none" />
@@ -169,6 +190,8 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
                 </span>
               )}
             </Field>
+              </>
+            )}
           </div>
         )}
 

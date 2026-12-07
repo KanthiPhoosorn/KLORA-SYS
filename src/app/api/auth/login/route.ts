@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { getUserByLogin, getSupplier } from "@/lib/store";
+import { cookies } from "next/headers";
+import { getUserByLogin } from "@/lib/store";
 import { verifyPassword, setSessionCookie, homeForRole } from "@/lib/auth";
 import { clientIp, rateLimit, tooMany, peekRate, resetRate, restartRate, lockedOut } from "@/lib/rate-limit";
-import { logisticAccess } from "@/lib/logistic-org";
+import { pickLandingRow, preferredView, viewCookie } from "@/lib/accounts";
 
 // POST /api/auth/login — { login (username or email), password }
 export async function POST(req: Request) {
@@ -49,30 +50,18 @@ export async function POST(req: Request) {
   }
   await resetRate(failKey);
 
-  if (user.status === "suspended") {
-    return NextResponse.json({ error: "บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อ KYN" }, { status: 403 });
-  }
-  if (user.role === "supplier" && user.supplierId) {
-    const supplier = await getSupplier(user.supplierId);
-    if (supplier?.status === "suspended") {
-      return NextResponse.json(
-        { error: "บัญชีฟาร์มนี้ถูกระงับการใช้งาน กรุณาติดต่อ KYN" },
-        { status: 403 },
-      );
-    }
-  }
+  // the password belongs to the account's root row; the sign-in lands on a usable role (last used, root, others)
+  const picked = await pickLandingRow(user, await preferredView());
+  if ("problem" in picked) return NextResponse.json({ error: picked.problem.error }, { status: picked.problem.status });
+  const row = picked.row;
 
-  if (user.role === "logistic") {
-    // a disabled / rejected branch or a suspended company cannot sign in; pending ones can (they see a waiting page)
-    const a = await logisticAccess(user);
-    if (a.state === "blocked") return NextResponse.json({ error: a.reason }, { status: 403 });
-  }
-
-  await setSessionCookie(user.id);
+  await setSessionCookie(row.id);
+  const vc = viewCookie(row.role);
+  (await cookies()).set(vc.name, vc.value, vc.options);
   return NextResponse.json({
     ok: true,
-    role: user.role,
-    supplierId: user.supplierId,
-    redirect: homeForRole(user.role),
+    role: row.role,
+    supplierId: row.supplierId,
+    redirect: homeForRole(row.role),
   });
 }

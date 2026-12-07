@@ -7,6 +7,8 @@ import { getSupplier, getNotifications, remindExpiringCerts, remindOverdueLots }
 import PortalShell, { type PortalNavItem } from "@/components/portal/PortalShell";
 import AccountButton from "@/components/portal/AccountButton";
 import NotificationBell from "@/components/NotificationBell";
+import ViewSwitch from "@/components/portal/ViewSwitch";
+import { viewEntries } from "@/lib/accounts";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +33,7 @@ export default async function SupplierLayout({
   if (supplier) await remindExpiringCerts(supplier).catch(() => undefined); // certificates expiring within 30 days → bell
   if (supplier) await remindOverdueLots(supplier).catch(() => undefined); // harvested but never handed over → bell
   const notifs = await getNotifications(user.supplierId);
+  const views = await viewEntries(user).catch(() => []);
 
   // Freemium (Figma "Lock" state): ภาพรวม + แดชบอร์ดคาร์บอน are Pro-only; the rest stay free.
   const isPro = supplier.plan === "pro";
@@ -49,6 +52,7 @@ export default async function SupplierLayout({
         >
           <LifeBuoy size={16} /> Help center
         </Link>
+        <ViewSwitch entries={views} />
         <NotificationBell notifs={notifs} />
         <AccountButton label="ID" id={supplier.code ?? supplier.id} profileHref="/app/profile" avatar={user.avatar} />
       </div>

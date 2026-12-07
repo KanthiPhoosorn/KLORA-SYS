@@ -809,24 +809,51 @@ export async function getUserById(id: string): Promise<User | null> {
   return r ? clean<User>(r) : null;
 }
 
-// Match by username OR email, case-insensitive.
+// Match by username OR email, case-insensitive. ROOT rows only: a role row linked to an account (account_id set) shares
+// its root's email and username, so the login always finds the one row that holds the credentials.
 export async function getUserByLogin(login: string): Promise<User | null> {
   const q = login.trim().toLowerCase();
   const r = await db
     .select()
     .from(users)
-    .where(sql`lower(${users.username}) = ${q} or lower(${users.email}) = ${q}`)
+    .where(sql`(lower(${users.username}) = ${q} or lower(${users.email}) = ${q}) and ${users.accountId} is null`)
     .limit(1);
   return r[0] ? clean<User>(r[0]) : null;
 }
 
+/** The id of the account a row belongs to: its root row (account_id null = the row is the root). */
+export const rootOf = (u: Pick<User, "id" | "accountId">): string => u.accountId ?? u.id;
+/** The root row and every role row linked to it, oldest first. */
+export async function accountRows(user: Pick<User, "id" | "accountId">): Promise<User[]> {
+  const root = rootOf(user);
+  const rows = await db.select().from(users).where(or(eq(users.id, root), eq(users.accountId, root))).orderBy(users.createdAt, users.id);
+  return rows.map((r) => clean<User>(r));
+}
+/** The row that holds the credentials (password, email, username) of this row's account. */
+export async function getRootRow(user: User): Promise<User | null> {
+  return user.accountId ? getUserById(user.accountId) : user;
+}
+
 export async function addUser(input: Omit<User, "id" | "createdAt">): Promise<User> {
-  const ids = await db.select({ id: users.id }).from(users);
-  const maxN = ids.reduce((mx, r) => Math.max(mx, trailingNum(r.id)), 0);
   const orgCode = input.role === "logistic" && !input.orgCode ? formatCid(await nextCidNumber()) : input.orgCode;
-  const row = { ...input, orgCode, id: nextUserId(maxN), createdAt: new Date().toISOString() };
-  const [inserted] = await db.insert(users).values(row).returning();
-  return clean<User>(inserted);
+  for (let attempt = 0; ; attempt++) {
+    const ids = await db.select({ id: users.id }).from(users);
+    const maxN = ids.reduce((mx, r) => Math.max(mx, trailingNum(r.id)), 0);
+    const row = { ...input, orgCode, id: nextUserId(maxN), createdAt: new Date().toISOString() };
+    try {
+      const [inserted] = await db.insert(users).values(row).returning();
+      return clean<User>(inserted);
+    } catch (e) {
+      if (attempt >= 4 || !isUniqueViolation(e)) throw e; // two sign-ups at the same moment picked the same id
+      await new Promise((r) => setTimeout(r, 15 + Math.random() * 60 * (attempt + 1)));
+    }
+  }
+}
+
+/** username / email changed on an account: the root and every linked role row keep the same identity. */
+export async function setAccountIdentity(user: Pick<User, "id" | "accountId">, patch: { username: string; email: string }): Promise<void> {
+  const root = rootOf(user);
+  await db.update(users).set(patch).where(or(eq(users.id, root), eq(users.accountId, root)));
 }
 
 export async function updateUser(
@@ -851,8 +878,12 @@ export async function getNotifications(supplierId?: string): Promise<Notificatio
   return rows.map((r) => clean<Notification>(r));
 }
 /** A carrier company's bell (every account of the company sees it). */
-export async function getOrgNotifications(orgCode: string): Promise<Notification[]> {
-  const rows = await db.select().from(notifications).where(and(eq(notifications.audience, "org"), eq(notifications.orgCode, orgCode))).orderBy(desc(notifications.createdAt));
+export type OrgBellScope = { hq: boolean; branchId?: string | null };
+/** Which of a company's bell rows an account sees: head office all of them; a branch the rows with no branch and its own. */
+const orgScope = (orgCode: string, scope?: OrgBellScope) =>
+  and(eq(notifications.audience, "org"), eq(notifications.orgCode, orgCode), scope && !scope.hq ? or(isNull(notifications.branchId), scope.branchId ? eq(notifications.branchId, scope.branchId) : undefined) : undefined);
+export async function getOrgNotifications(orgCode: string, scope?: OrgBellScope): Promise<Notification[]> {
+  const rows = await db.select().from(notifications).where(orgScope(orgCode, scope)).orderBy(desc(notifications.createdAt));
   return rows.map((r) => clean<Notification>(r));
 }
 /** KYN's bell. */
@@ -885,14 +916,14 @@ export async function addNotification(input: Omit<Notification, "id" | "createdA
 export async function markNotificationsRead(supplierId: string): Promise<void> {
   await db.update(notifications).set({ read: true }).where(and(eq(notifications.supplierId, supplierId), isNull(notifications.audience)));
 }
-export async function markOrgNotificationsRead(orgCode: string): Promise<void> {
-  await db.update(notifications).set({ read: true }).where(and(eq(notifications.audience, "org"), eq(notifications.orgCode, orgCode)));
+export async function markOrgNotificationsRead(orgCode: string, scope?: OrgBellScope): Promise<void> {
+  await db.update(notifications).set({ read: true }).where(orgScope(orgCode, scope));
 }
 export async function markKynNotificationsRead(): Promise<void> {
   await db.update(notifications).set({ read: true }).where(eq(notifications.audience, "kyn"));
 }
 /** A bell row for a carrier company. */
-export const addOrgNotification = (orgCode: string, n: { title: string; body: string; kind: Notification["kind"] }) => addNotification({ ...n, orgCode, audience: "org" });
+export const addOrgNotification = (orgCode: string, n: { title: string; body: string; kind: Notification["kind"]; branchId?: string | null }) => addNotification({ ...n, branchId: n.branchId ?? undefined, orgCode, audience: "org" });
 /** A bell row for KYN. */
 export const addKynNotification = (n: { title: string; body: string; kind: Notification["kind"] }) => addNotification({ ...n, audience: "kyn" });
 
@@ -902,9 +933,23 @@ export const addKynNotification = (n: { title: string; body: string; kind: Notif
 export async function deleteUserAccount(userId: string): Promise<void> {
   const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!u) return;
-  await db.delete(members).where(sql`lower(${members.email}) = ${u.email.toLowerCase()}`);
-  await db.delete(otp).where(sql`lower(${otp.email}) = ${u.email.toLowerCase()}`);
+  // A root with linked role rows hands the account to the oldest linked row first: it takes the credentials, becomes the
+  // root, and the other rows point at it, so the remaining roles can still sign in.
+  if (!u.accountId) {
+    const linked = await db.select().from(users).where(eq(users.accountId, u.id)).orderBy(users.createdAt, users.id);
+    if (linked.length) {
+      const [heir, ...rest] = linked;
+      await db.update(users).set({ passwordHash: u.passwordHash, salt: u.salt, accountId: null }).where(eq(users.id, heir.id));
+      if (rest.length) await db.update(users).set({ accountId: heir.id }).where(inArray(users.id, rest.map((r) => r.id)));
+    }
+  }
   await db.delete(users).where(eq(users.id, userId));
+  // members / otp are keyed by email: only when no row of the account is left
+  const left = await db.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${u.email.toLowerCase()}`).limit(1);
+  if (!left.length) {
+    await db.delete(members).where(sql`lower(${members.email}) = ${u.email.toLowerCase()}`);
+    await db.delete(otp).where(sql`lower(${otp.email}) = ${u.email.toLowerCase()}`);
+  }
   if (u.supplierId) {
     const rest = await db.select({ id: users.id }).from(users).where(eq(users.supplierId, u.supplierId));
     if (rest.length === 0) {

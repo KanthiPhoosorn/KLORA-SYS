@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { getInviteByToken, getUserByLogin, getUsers, addUser, addMember, updateInvite, getSupplier, addNotification } from "@/lib/store";
+import { getInviteByToken, getUserByLogin, getUserById, addUser, addMember, updateInvite, getSupplier, addNotification } from "@/lib/store";
 import { KYN_ORG, isFarmOrg } from "@/lib/api-guard";
 import { getBranch, getOrg } from "@/lib/logistic-org";
 import { hashPassword, setSessionCookie, homeForRole } from "@/lib/auth";
+import { accountGate, addLinkedRow, rememberView } from "@/lib/accounts";
 import { clientIp, rateLimit, tooMany } from "@/lib/rate-limit";
 import type { UserRole } from "@/lib/types";
 
@@ -30,16 +31,6 @@ export async function POST(req: Request) {
   if (!invite || invite.status !== "pending") {
     return NextResponse.json({ error: "ลิงก์คำเชิญไม่ถูกต้อง หรือถูกใช้/ยกเลิกไปแล้ว" }, { status: 404 });
   }
-  if (!username || !password) return NextResponse.json({ error: "กรอกชื่อผู้ใช้และรหัสผ่าน" }, { status: 400 });
-  if (password.length < 8) return NextResponse.json({ error: "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร" }, { status: 400 });
-  if (password !== confirm) return NextResponse.json({ error: "รหัสผ่านและการยืนยันไม่ตรงกัน" }, { status: 400 });
-  if (await getUserByLogin(invite.email)) {
-    return NextResponse.json({ error: "อีเมลนี้มีบัญชี Corta อยู่แล้ว กรุณาเข้าสู่ระบบ" }, { status: 409 });
-  }
-  if (await getUserByLogin(username)) {
-    return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้แล้ว" }, { status: 409 });
-  }
-
   // Which organisation is inviting: a farm (SUP-…) or a logistic/KYN account (USR-…).
   let role: UserRole = "supplier";
   let supplierId: string | undefined = invite.supplierId;
@@ -64,7 +55,7 @@ export async function POST(req: Request) {
     role = "kyn";
     supplierId = undefined;
   } else {
-    const inviter = (await getUsers()).find((u) => u.id === invite.supplierId);
+    const inviter = await getUserById(invite.supplierId);
     if (!inviter) return NextResponse.json({ error: "ไม่พบองค์กรที่เชิญ" }, { status: 404 });
     role = inviter.role;
     supplierId = inviter.supplierId;
@@ -74,13 +65,25 @@ export async function POST(req: Request) {
     branchId = inviter.branchId; // …and the same branch (never head office by default)
   }
 
-  const { hash, salt } = hashPassword(password);
-  const user = await addUser({ role, supplierId, company, branch, orgCode, branchId, email: invite.email, username, passwordHash: hash, salt });
-  await addMember({ supplierId: invite.supplierId, name: username, email: invite.email, role: invite.role, lastActiveAt: new Date().toISOString() });
+  // an invited email that already has an account gets this role added to it (after its old password); KYN is never linked
+  const gate = await accountGate(req, { email: invite.email, role, existingPassword: s("existingPassword"), takenMessage: "อีเมลนี้มีบัญชี Corta อยู่แล้ว กรุณาเข้าสู่ระบบ" });
+  if (gate.kind === "refuse") return gate.res;
+  const linkRoot = gate.kind === "link" ? gate.root : null;
+  if (!linkRoot) {
+    if (!username || !password) return NextResponse.json({ error: "กรอกชื่อผู้ใช้และรหัสผ่าน" }, { status: 400 });
+    if (password.length < 8) return NextResponse.json({ error: "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร" }, { status: 400 });
+    if (password !== confirm) return NextResponse.json({ error: "รหัสผ่านและการยืนยันไม่ตรงกัน" }, { status: 400 });
+    if (await getUserByLogin(username)) return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้แล้ว" }, { status: 409 });
+  }
+  const user = linkRoot
+    ? await addLinkedRow(linkRoot, { role, supplierId, company, branch, orgCode, branchId })
+    : await (async () => { const { hash, salt } = hashPassword(password); return addUser({ role, supplierId, company, branch, orgCode, branchId, email: invite.email, username, passwordHash: hash, salt }); })();
+  await addMember({ supplierId: invite.supplierId, name: user.username, email: invite.email, role: invite.role, lastActiveAt: new Date().toISOString() });
   await updateInvite(invite.id, "accepted");
   if (isFarmOrg(invite.supplierId)) {
-    await addNotification({ supplierId: invite.supplierId, kind: "success", title: "สมาชิกใหม่เข้าร่วมทีม", body: `${username} (${invite.email}) ตอบรับคำเชิญแล้ว` });
+    await addNotification({ supplierId: invite.supplierId, kind: "success", title: "สมาชิกใหม่เข้าร่วมทีม", body: `${user.username} (${invite.email}) ตอบรับคำเชิญแล้ว` });
   }
   await setSessionCookie(user.id);
+  await rememberView(role);
   return NextResponse.json({ ok: true, redirect: homeForRole(role) }, { status: 201 });
 }

@@ -400,6 +400,7 @@ export interface User {
   createdAt: string; // ISO
   status?: "active" | "suspended"; // KYN can suspend a login; undefined = active
   branchId?: string; // logistic accounts: their branch (→ LogisticBranch.id)
+  accountId?: string; // unset = root (login) row; else the root row of the account this role row belongs to
 }
 
 // Team management (จัดการระบบ) — members + invites, scoped to an org (supplierId).
@@ -436,6 +437,7 @@ export interface Notification {
   kind: "info" | "success" | "warning";
   createdAt: string;
   read?: boolean;
+  branchId?: string; // carrier row about one lot / claim: that lot's branch (unset = whole company)
 }
 
 // A record that a QR label was printed (Thai Post → KYN Shipment/QR log).

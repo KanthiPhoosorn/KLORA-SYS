@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { addUser, getUserByLogin, newOrgCode } from "@/lib/store";
 import { hashPassword, setSessionCookie } from "@/lib/auth";
+import { accountGate, addLinkedRow, rememberView } from "@/lib/accounts";
 import { clientIp, rateLimit, lockedOut } from "@/lib/rate-limit";
 import { addOrg, addBranch, updateBranch, getCompanyInvite, isUniqueViolation, dropOrg } from "@/lib/logistic-org";
 import { checkCompany, checkPlace, checkAdmin, firstError } from "@/lib/logistic-signup";
@@ -23,9 +24,14 @@ export async function POST(req: Request) {
   const errors: Record<string, string> = {};
   const co = checkCompany(body, errors);
   const place = checkPlace(body, errors);
-  const admin = checkAdmin(body, errors);
+  const mail = String(body.email ?? "").trim();
+  const hasAccount = mail ? !!(await getUserByLogin(mail)) : false; // the old username and password stay, so they are not asked
+  const admin = checkAdmin(body, errors, { existing: hasAccount });
   if (Object.keys(errors).length) return NextResponse.json({ error: firstError(errors), errors }, { status: 400 });
-  if ((await getUserByLogin(admin.email)) || (await getUserByLogin(admin.username))) {
+  const gate = await accountGate(req, { email: admin.email, role: "logistic", existingPassword: String(body.existingPassword ?? "") });
+  if (gate.kind === "refuse") return gate.res;
+  const linkRoot = gate.kind === "link" ? gate.root : null;
+  if (!linkRoot && ((await getUserByLogin(admin.email)) || (await getUserByLogin(admin.username)))) {
     return NextResponse.json({ error: "อีเมลหรือชื่อผู้ใช้นี้ถูกใช้แล้ว", errors: { email: "อีเมลหรือชื่อผู้ใช้นี้ถูกใช้แล้ว" } }, { status: 409 });
   }
 
@@ -57,13 +63,12 @@ export async function POST(req: Request) {
     lat: place.lat, lng: place.lng, status: "active", decidedAt: now,
     history: [{ at: now, text: "ลงทะเบียนบริษัท · สร้างสำนักงานใหญ่", by: admin.username }],
   });
-  const { hash, salt } = hashPassword(admin.password);
-  const user = await addUser({
-    role: "logistic", orgCode: org.orgCode, branchId: hq.id, company: co.company, branch: hq.name, phone: place.phone,
-    email: admin.email, username: admin.username, passwordHash: hash, salt,
-  });
+  const fields = { role: "logistic" as const, orgCode: org.orgCode, branchId: hq.id, company: co.company, branch: hq.name, phone: place.phone };
+  const { hash, salt } = hashPassword(admin.password || "unused");
+  const user = linkRoot ? await addLinkedRow(linkRoot, fields) : await addUser({ ...fields, email: admin.email, username: admin.username, passwordHash: hash, salt });
   await updateBranch(hq.id, { adminUserId: user.id });
   await setSessionCookie(user.id);
+  await rememberView("logistic");
   return NextResponse.json({ userId: user.id, orgCode: org.orgCode, status: org.status, redirect: "/logistic" }, { status: 201 });
   } catch (e) {
     await dropOrg(org.orgCode).catch(() => undefined);

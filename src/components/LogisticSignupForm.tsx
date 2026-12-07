@@ -29,6 +29,9 @@ export default function LogisticSignupForm({ mode, company: lockedCompany, token
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errs, setErrs] = useState<Errs>({});
+  // the email already has a Corta account: ask for its old password instead of a new username and password
+  const [existing, setExisting] = useState(false);
+  const [oldPw, setOldPw] = useState("");
   const [show, setShow] = useState({ pw: false, pw2: false });
   const wait = useCooldown();
   const [f, setF] = useState({ company: "", providerType: "", phone: "", taxId: "", branchName: "", username: "", email: "", password: "", confirmPassword: "", accept: false });
@@ -59,13 +62,17 @@ export default function LogisticSignupForm({ mode, company: lockedCompany, token
   }
   function checkStep2(): Errs {
     const e: Errs = {};
-    if (!f.username.trim()) e.username = "กรุณากรอกชื่อผู้ใช้งาน";
+    if (!existing && !f.username.trim()) e.username = "กรุณากรอกชื่อผู้ใช้งาน";
     if (!f.email.trim()) e.email = "กรุณากรอกอีเมล";
     else if (!emailOk(f.email.trim())) e.email = "รูปแบบอีเมลไม่ถูกต้อง";
-    if (!f.password) e.password = "กรุณากำหนดรหัสผ่าน";
-    else if (!passwordOk(f.password)) e.password = PASSWORD_RULE;
-    if (!f.confirmPassword) e.confirmPassword = "กรุณายืนยันรหัสผ่าน";
-    else if (f.password !== f.confirmPassword) e.confirmPassword = "รหัสผ่านไม่ตรงกัน";
+    if (existing) {
+      if (!oldPw) e.existingPassword = "กรุณากรอกรหัสผ่านบัญชีเดิม";
+    } else {
+      if (!f.password) e.password = "กรุณากำหนดรหัสผ่าน";
+      else if (!passwordOk(f.password)) e.password = PASSWORD_RULE;
+      if (!f.confirmPassword) e.confirmPassword = "กรุณายืนยันรหัสผ่าน";
+      else if (f.password !== f.confirmPassword) e.confirmPassword = "รหัสผ่านไม่ตรงกัน";
+    }
     if (!f.accept) e.accept = "กรุณายอมรับข้อกำหนดและนโยบายคุ้มครองข้อมูลส่วนบุคคล";
     return e;
   }
@@ -90,10 +97,14 @@ export default function LogisticSignupForm({ mode, company: lockedCompany, token
       const res = await fetch(branch ? "/api/auth/register-branch" : "/api/auth/register-logistic", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...f, ...addr, token, invite }),
+        body: JSON.stringify({ ...f, ...addr, token, invite, ...(existing ? { existingPassword: oldPw } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 429) wait.start(retryAfterOf(res, data));
+      if (!res.ok && data.code === "ACCOUNT_EXISTS") {
+        setExisting(true); setOldPw(""); setError(null); setBusy(false);
+        return;
+      }
       if (!res.ok) {
         const fe: Errs = data.errors ?? {};
         setErrs(fe);
@@ -211,18 +222,33 @@ export default function LogisticSignupForm({ mode, company: lockedCompany, token
         <div className="space-y-4">
           <button type="button" onClick={() => setStep(1)} className="inline-flex items-center gap-1 text-[13px] text-slate-500 hover:text-slate-800"><ChevronLeft size={16} /> กลับไปแก้{branch ? "ข้อมูลสาขา" : "ข้อมูลบริษัท"}</button>
           <p className="text-[14px] font-semibold text-blue-700">{branch ? "ข้อมูลผู้ดูแลสาขา" : "ข้อมูลผู้ดูแลบัญชี"}</p>
-          <div>
-            <label className={labelCls}>ชื่อผู้ใช้งาน{req}</label>
-            <input name="username" value={f.username} onChange={set("username")} autoComplete="username" placeholder="กรุณากรอกชื่อผู้ใช้งาน" className={inputCls(!!errs.username)} />
-            <E msg={errs.username} />
-          </div>
+          {existing ? null : (
+            <div>
+              <label className={labelCls}>ชื่อผู้ใช้งาน{req}</label>
+              <input name="username" value={f.username} onChange={set("username")} autoComplete="username" placeholder="กรุณากรอกชื่อผู้ใช้งาน" className={inputCls(!!errs.username)} />
+              <E msg={errs.username} />
+            </div>
+          )}
           <div>
             <label className={labelCls}>อีเมล{req}</label>
-            <input name="email" value={f.email} onChange={set("email")} type="email" autoComplete="email" placeholder="example@gmail.com" className={inputCls(!!errs.email)} />
+            <input name="email" value={f.email} onChange={(e) => { set("email")(e); setExisting(false); }} type="email" autoComplete="email" placeholder="example@gmail.com" className={inputCls(!!errs.email)} />
             <E msg={errs.email} />
           </div>
-          {pw("password", "รหัสผ่าน", "กรุณากำหนดรหัสผ่าน", "pw", PASSWORD_RULE)}
-          {pw("confirmPassword", "ยืนยันรหัสผ่าน", "กรุณากรอกรหัสผ่านอีกครั้ง", "pw2")}
+          {existing ? (
+            <div className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3">
+              <p className="text-[13.5px] leading-relaxed text-slate-800">อีเมลนี้มีบัญชี Corta อยู่แล้ว ใส่รหัสผ่านของบัญชีเดิมเพื่อเพิ่มบทบาทนี้เข้าบัญชีเดียวกัน ไม่ต้องตั้งชื่อผู้ใช้และรหัสผ่านใหม่</p>
+              <div>
+                <label className={labelCls}>รหัสผ่านบัญชีเดิม{req}</label>
+                <input name="existingPassword" type="password" value={oldPw} onChange={(e) => setOldPw(e.target.value)} autoComplete="current-password" placeholder="รหัสผ่านที่ใช้เข้าสู่ระบบอยู่" className={inputCls(!!errs.existingPassword)} />
+                <E msg={errs.existingPassword} />
+              </div>
+            </div>
+          ) : (
+            <>
+              {pw("password", "รหัสผ่าน", "กรุณากำหนดรหัสผ่าน", "pw", PASSWORD_RULE)}
+              {pw("confirmPassword", "ยืนยันรหัสผ่าน", "กรุณากรอกรหัสผ่านอีกครั้ง", "pw2")}
+            </>
+          )}
 
           <div className="space-y-1.5 rounded-xl bg-blue-50 px-4 py-3 text-[13px] leading-relaxed text-slate-700">
             {branch ? (

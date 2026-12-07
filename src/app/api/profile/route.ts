@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser, verifyPassword, clearSessionCookie } from "@/lib/auth";
-import { getUserByLogin, updateUser, deleteUserAccount, getUsers } from "@/lib/store";
+import { getUserByLogin, updateUser, setAccountIdentity, deleteUserAccount, getUsers, getRootRow, rootOf } from "@/lib/store";
 import { rateLimit, tooMany } from "@/lib/rate-limit";
 
 // PATCH /api/profile — update the signed-in user's own ชื่อผู้ใช้ / เบอร์โทร / อีเมล
@@ -21,14 +21,16 @@ export async function PATCH(req: Request) {
   // uniqueness — username / email must not collide with a different account
   if (username.toLowerCase() !== user.username.toLowerCase()) {
     const hit = await getUserByLogin(username);
-    if (hit && hit.id !== user.id) return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้แล้ว" }, { status: 409 });
+    if (hit && hit.id !== rootOf(user)) return NextResponse.json({ error: "ชื่อผู้ใช้นี้ถูกใช้แล้ว" }, { status: 409 });
   }
   if (email.toLowerCase() !== user.email.toLowerCase()) {
     const hit = await getUserByLogin(email);
-    if (hit && hit.id !== user.id) return NextResponse.json({ error: "อีเมลนี้ถูกใช้แล้ว" }, { status: 409 });
+    if (hit && hit.id !== rootOf(user)) return NextResponse.json({ error: "อีเมลนี้ถูกใช้แล้ว" }, { status: 409 });
   }
 
-  const updated = await updateUser(user.id, { username, email, phone: phone || undefined });
+  // the identity (username, email) is the account's: every role row of it changes; the phone is this role's own
+  await setAccountIdentity(user, { username, email });
+  const updated = await updateUser(user.id, { phone: phone || undefined });
   return NextResponse.json({ ok: true, user: { username: updated?.username, email: updated?.email, phone: updated?.phone } });
 }
 
@@ -37,11 +39,12 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
-  const rl = await rateLimit(`pwcheck:user:${user.id}`, 5, 15 * 60 * 1000);
+  const rl = await rateLimit(`pwcheck:user:${rootOf(user)}`, 5, 15 * 60 * 1000);
   if (!rl.allowed) return tooMany(rl.retryAfter);
   let body: { password?: string };
   try { body = await req.json(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
-  if (!verifyPassword(String(body.password ?? ""), user.salt, user.passwordHash))
+  const root = await getRootRow(user);
+  if (!root || !verifyPassword(String(body.password ?? ""), root.salt, root.passwordHash))
     return NextResponse.json({ error: "รหัสผ่านไม่ถูกต้อง" }, { status: 400 });
   // (3) Never let the last KYN operator delete themselves — nobody could administer the system.
   if (user.role === "kyn") {

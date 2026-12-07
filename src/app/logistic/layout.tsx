@@ -6,6 +6,8 @@ import { RECORDS_EXPORTS } from "@/lib/carriers";
 import PortalShell, { type PortalNavItem } from "@/components/portal/PortalShell";
 import AccountButton from "@/components/portal/AccountButton";
 import NotificationBell from "@/components/NotificationBell";
+import ViewSwitch from "@/components/portal/ViewSwitch";
+import { viewEntries } from "@/lib/accounts";
 import { getOrgNotifications } from "@/lib/store";
 import { countOpenClaims } from "@/lib/claims";
 
@@ -15,7 +17,9 @@ export default async function LogisticLayout({ children }: { children: React.Rea
   const user = await requireRole("logistic");
   const access = await logisticAccess(user); // pending accounts never get here — requireRole sends them to /logistic/waiting
 
-  const notifs = user.orgCode ? await getOrgNotifications(user.orgCode) : [];
+  // head office sees every bell row of its company, a branch the company-wide rows and its own
+  const notifs = user.orgCode ? await getOrgNotifications(user.orgCode, { hq: access.hq, branchId: user.branchId }) : [];
+  const views = await viewEntries(user).catch(() => []);
   const exports = !access.org || RECORDS_EXPORTS.includes(access.org.providerType);
   const items: PortalNavItem[] = [
     { href: "/logistic", label: "ภาพรวม", icon: "home", exact: true },
@@ -44,6 +48,7 @@ export default async function LogisticLayout({ children }: { children: React.Rea
         <Link href="/logistic/settings" className="hidden items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-800 sm:flex">
           <LifeBuoy size={16} /> Help center
         </Link>
+        <ViewSwitch entries={views} />
         <NotificationBell notifs={notifs} />
         <AccountButton label="ID" id={user.orgCode ?? user.username} profileHref="/logistic/profile" avatar={user.avatar} />
       </div>

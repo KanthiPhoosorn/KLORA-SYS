@@ -41,16 +41,19 @@ export function checkPlace(b: Record<string, unknown>, e: Errors): SignupPlace {
   return { phone, address, province, district, subdistrict, postcode: place?.postcode ?? "", lat: gps?.lat ?? 0, lng: gps?.lng ?? 0 };
 }
 
-export function checkAdmin(b: Record<string, unknown>, e: Errors): SignupAdmin {
+/** `opts.existing`: the email already has an account, so the new username and password are not asked (the old ones stay). */
+export function checkAdmin(b: Record<string, unknown>, e: Errors, opts: { existing?: boolean } = {}): SignupAdmin {
   const username = str(b, "username"), email = str(b, "email");
   const password = String(b.password ?? ""), confirm = String(b.confirmPassword ?? "");
-  if (!username) e.username = "กรุณากรอกชื่อผู้ใช้งาน";
+  if (!username && !opts.existing) e.username = "กรุณากรอกชื่อผู้ใช้งาน";
   if (!email) e.email = "กรุณากรอกอีเมล";
   else if (!emailOk(email)) e.email = "รูปแบบอีเมลไม่ถูกต้อง";
-  if (!password) e.password = "กรุณากำหนดรหัสผ่าน";
-  else if (!passwordOk(password)) e.password = PASSWORD_RULE;
-  if (!confirm) e.confirmPassword = "กรุณายืนยันรหัสผ่าน";
-  else if (password !== confirm) e.confirmPassword = "รหัสผ่านไม่ตรงกัน";
+  if (!opts.existing) {
+    if (!password) e.password = "กรุณากำหนดรหัสผ่าน";
+    else if (!passwordOk(password)) e.password = PASSWORD_RULE;
+    if (!confirm) e.confirmPassword = "กรุณายืนยันรหัสผ่าน";
+    else if (password !== confirm) e.confirmPassword = "รหัสผ่านไม่ตรงกัน";
+  }
   if (b.accept !== true) e.accept = "กรุณายอมรับข้อกำหนดและนโยบายคุ้มครองข้อมูลส่วนบุคคล";
   return { username, email, password };
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { exchangeCode, googleConfigured, loginPathFor, STATE_COOKIE } from "@/lib/google-oauth";
 import { siteOrigin } from "@/lib/origin";
-import { getUserByLogin, getSupplier } from "@/lib/store";
+import { getUserByLogin } from "@/lib/store";
+import { pickLandingRow, viewFromHeader, viewCookie } from "@/lib/accounts";
 import { homeForRole, sessionCookie } from "@/lib/auth";
 
 // GET /api/auth/google/callback?code=&state= — finish Google sign-in.
@@ -38,15 +39,15 @@ export async function GET(req: Request) {
 
   const user = await getUserByLogin(identity.email);
   if (!user) return fail("no_account");
-  if (user.status === "suspended") return fail("suspended");
-  if (user.role === "supplier" && user.supplierId) {
-    const sup = await getSupplier(user.supplierId);
-    if (sup?.status === "suspended") return fail("suspended");
-  }
+  const picked = await pickLandingRow(user, viewFromHeader(cookieHeader));
+  if ("problem" in picked) return fail("suspended");
+  const row = picked.row;
 
-  const res = NextResponse.redirect(`${origin}${homeForRole(user.role)}`);
-  const sc = sessionCookie(user.id);
+  const res = NextResponse.redirect(`${origin}${homeForRole(row.role)}`);
+  const sc = sessionCookie(row.id);
   res.cookies.set(sc.name, sc.value, sc.options);
+  const vc = viewCookie(row.role);
+  res.cookies.set(vc.name, vc.value, vc.options);
   res.cookies.delete(STATE_COOKIE);
   return res;
 }
