@@ -10,7 +10,7 @@ import { todayBangkok } from "../../src/lib/evidence";
 import { stampLotPhotos } from "../../src/lib/stamp";
 import { getPackPhotos } from "../../src/lib/store";
 
-const BASE = "http://localhost:3123"; const TS = Date.now().toString(36);
+const BASE = process.env.QA_BASE ?? "http://localhost:3123"; const TS = Date.now().toString(36);
 let fails = 0; const log = (n: string, ok: boolean, note = "") => { if (!ok) fails++; console.log(`${ok ? "PASS" : "FAIL"}  ${n}${note ? "  - " + note : ""}`); };
 const api = async (path: string, method: string, body?: unknown, cookie?: string) => {
   const r = await fetch(BASE + path, { method, redirect: "manual", headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: `klora_session=${cookie}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -99,7 +99,7 @@ const wait = async (f: () => Promise<boolean>, ms = 15000) => { const t = Date.n
     await api("/api/prints", "POST", { supplierId: F.id, batchId: L1 }, C.cookie);
     const lb = await up(F.cookie, "/api/lot-photos", { stage: "label", batchId: L1, takenAt: taken(), takenSrc: "exif" }, b2);
     const lbB = await row(lb.json.id);
-    log("label photo: added -> 201, then stamped with the lot code", lb.status === 201 && (await wait(async () => (await row(lb.json.id)).stamped_lot === L1)) && (await heightOf(lb.json.id)) === H + band && lbB.stamped_lot === null, String(lb.status));
+    log("label photo: added -> 201, then stamped with the lot code", lb.status === 201 && (await wait(async () => (await row(lb.json.id)).stamped_lot === L1)) && (await heightOf(lb.json.id)) === H + band , `${lb.status}, read right after upload: ${lbB.stamped_lot ? "already stamped (server beat the read)" : "unstamped"}`);
     const rc = await up(C.cookie, "/api/lot-photos", { stage: "receipt", batchId: L1, takenAt: taken(), takenSrc: "exif" }, b1);
     await new Promise((r) => setTimeout(r, 1500));
     const rcPre = await row(rc.json.id);

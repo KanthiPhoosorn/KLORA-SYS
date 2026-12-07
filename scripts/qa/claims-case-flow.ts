@@ -7,7 +7,7 @@ import { qaCarrier, cleanupQaCarriers, mint, QA_PASSWORD } from "./qa-carrier";
 import { todayBangkok } from "../../src/lib/evidence";
 import { CONSENT_VERSION } from "../../src/lib/claims-meta";
 
-const BASE = "http://localhost:3123"; const TS = Date.now().toString(36);
+const BASE = process.env.QA_BASE ?? "http://localhost:3123"; const TS = Date.now().toString(36);
 let fails = 0; const log = (n: string, ok: boolean, note = "") => { if (!ok) fails++; console.log(`${ok ? "PASS" : "FAIL"}  ${n}${note ? "  - " + note : ""}`); };
 const api = async (path: string, method: string, body?: unknown, cookie?: string) => {
   const r = await fetch(BASE + path, { method, redirect: "manual", headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: `klora_session=${cookie}` } : {}) }, body: body ? JSON.stringify(body) : undefined });

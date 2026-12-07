@@ -3,7 +3,7 @@
 import { createHmac } from "crypto";
 import type { NeonQueryFunction } from "@neondatabase/serverless";
 
-const BASE = "http://localhost:3123";
+const BASE = process.env.QA_BASE ?? "http://localhost:3123";
 export const mint = (u: string) => { const p = `${u}:${Date.now() + 3600_000}`; return `${Buffer.from(p).toString("base64url")}.${createHmac("sha256", process.env.KLORA_SESSION_SECRET!).update(p).digest("base64url")}`; };
 export const QA_PASSWORD = "QaPassw0rd1";
 
