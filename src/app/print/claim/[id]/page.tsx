@@ -27,7 +27,7 @@ const CSS = `
   .photos { display: grid; grid-template-columns: repeat(3, 44mm); gap: 6px; margin-top: 5px; }
   .photos figure { margin: 0; break-inside: avoid; } .photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border: 1px solid #cbd5e1; border-radius: 4px; display: block; }
   .photos figcaption { font-size: 9.5px; color: #475569; }
-  .wrap { width: 100%; border-collapse: collapse; } .wrap td { padding: 0; vertical-align: top; } tfoot { display: table-footer-group; }
+  .wrap { width: 100%; border-collapse: collapse; } .wrap td { padding: 0 2px 0 0; vertical-align: top; } tfoot { display: table-footer-group; }
   .foot { margin-top: 10px; padding-top: 6px; border-top: 1px solid #cbd5e1; color: #64748b; font-size: 10px; display: flex; justify-content: space-between; }
   .bar { width: 210mm; max-width: 100%; margin: 10px auto; display: flex; gap: 10px; align-items: center; font-size: 13px; color: #475569; }
   .bar button { background: #0f172a; color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
