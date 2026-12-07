@@ -69,6 +69,7 @@ export interface Supplier {
   carrierCompany?: string;
   carrierBranch?: string;
   carrierBranchId?: string; // → LogisticBranch.id
+  canPrint?: boolean | null; // the bound carrier lets this farm print its own QR labels (null / false = no)
   carrierLink?: string;
   productPhotos?: Record<string, string>; // product type → "/api/media/<id>" (QR page hero photo)
 }
@@ -427,7 +428,9 @@ export interface Invite {
 // Notification (bell / Noti screen).
 export interface Notification {
   id: string;
-  supplierId?: string;
+  supplierId?: string; // a farm row
+  orgCode?: string; // a carrier row (audience "org"): the logistic company it is for
+  audience?: "org" | "kyn"; // set = never a farm row; unset = a farm row (supplierId) or a legacy row for every farm
   title: string;
   body: string;
   kind: "info" | "success" | "warning";
@@ -446,6 +449,7 @@ export interface PrintLog {
   printedBy: string; // เช่น "Thaipost"
   sortingPoint?: string; // จุดคัดแยก
   printedAt: string; // ISO
+  printedRole?: string; // "supplier" = the farm printed it itself (the box is still at the farm, so it is not a carrier handover)
   cancelled?: boolean; // ยกเลิก (พิมพ์ผิด) — batch นั้นกลับมา "ยังไม่ได้พิมพ์" อีกครั้ง
 }
 

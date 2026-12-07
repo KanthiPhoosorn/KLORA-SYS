@@ -16,6 +16,7 @@ export function codeNumber(code?: string | null): number {
 }
 
 export const formatCid = (n: number) => `CID-${pad(n)}`;
+export const formatClaim = (n: number, d: Date = new Date()) => `CLM-${lotYm(d)}-${pad(n)}`;
 export const formatPkg = (n: number) => `PKG-${pad(n)}`;
 
 /** YYMM in Asia/Bangkok, Gregorian (LOT-2610-… = October 2026). */

@@ -45,5 +45,7 @@ export async function cleanupQaCarriers(sql: NeonQueryFunction<false, false>) {
     await sql`DELETE FROM users WHERE org_code = ANY(${codes})`;
     await sql`DELETE FROM logistic_orgs WHERE org_code = ANY(${codes})`;
   }
+  // user ids are reused after a QA account is deleted, so its carrier-link limit would pile up on the next real account
+  await sql`DELETE FROM rate_limits WHERE key LIKE 'carrier-links:user:%' AND substring(key from 'carrier-links:user:(.*)') NOT IN (SELECT id FROM users)`;
   await sql`DELETE FROM rate_limits WHERE key LIKE 'login:fail:qa%' OR key LIKE '%:ip:::1' OR key LIKE '%:ip:127.0.0.1' OR key LIKE '%:ip:unknown'`;
 }

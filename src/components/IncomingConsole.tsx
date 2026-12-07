@@ -233,7 +233,7 @@ export default function IncomingConsole({
 
               {/* รูปถ่ายตอนเก็บเกี่ยว / ตอนแพ็ก: capture time vs upload time (12 Oct + 9 Nov 2026) */}
               {(["harvest", "pack"] as const).map((stage) => {
-                const photos = (packPhotos[open.id] ?? []).filter((p) => (p.stage === "harvest") === (stage === "harvest"));
+                const photos = (packPhotos[open.id] ?? []).filter((p) => p.stage === stage);
                 if (!photos.length) return null;
                 const label = stage === "harvest" ? "รูปถ่ายตอนเก็บเกี่ยว" : "รูปถ่ายตอนแพ็ก";
                 const flag = stage === "harvest" ? harvestPhotoFlag(open.cutDate, photos) : null;

@@ -49,6 +49,7 @@ export interface PortalNavItem {
   icon: keyof typeof ICONS;
   exact?: boolean;
   locked?: boolean;
+  badge?: number; // e.g. open cases
 }
 
 const ACCENT: Record<Accent, { brand: string; active: string; dot: string }> = {
@@ -140,6 +141,7 @@ export default function PortalShell({
           >
             <Icon size={18} className={active ? "" : a.dot} />
             {item.label}
+            {item.badge ? <span className="ml-auto min-w-5 rounded-full bg-[#EE2C34] px-1.5 py-0.5 text-center text-[11px] font-semibold leading-none text-white" aria-label={`${item.badge} เคสที่ยังไม่ปิด`}>{item.badge}</span> : null}
           </Link>
         );
       })}

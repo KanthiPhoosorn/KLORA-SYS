@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Camera, CheckCircle2, Clock, Copy, Loader2, X } from "lucide-react";
 import { exifTakenAt } from "@/lib/exif";
 import { shrinkImage } from "@/lib/image-shrink";
-import { MAX_PACK_PHOTOS, packTime, type PackPhoto } from "@/lib/pack-photo";
+import { MAX_PACK_PHOTOS, packTime, type PackPhoto, type PhotoStage } from "@/lib/pack-photo";
 
 // รูปถ่ายตอนแพ็ก (12 Oct 2026): up to 3 photos per round, to confirm when it was packed. On a phone the
 // button opens the back camera. Before upload the browser reads the photo's capture time (EXIF, else the
@@ -28,17 +28,35 @@ async function hashFile(file: File): Promise<string | undefined> {
   } catch { return undefined; }
 }
 
-export default function PackPhotos({ value, onChange, farmName, saved = [], stage = "pack" }: {
+// Words per stage: the title, the stamp burned into the picture, the camera button and the grey hint.
+const STAGE_TEXT: Record<PhotoStage, { title: string; stamp: string; button: string }> = {
+  pack: { title: "รูปถ่ายตอนแพ็ก", stamp: "แพ็ก", button: "ถ่ายรูปตอนแพ็ก" },
+  harvest: { title: "รูปถ่ายตอนเก็บเกี่ยว", stamp: "เก็บเกี่ยว", button: "ถ่ายรูปตอนเก็บเกี่ยว" },
+  label: { title: "รูปกล่องพร้อมฉลาก", stamp: "ติดฉลาก", button: "ถ่ายรูปกล่องพร้อมฉลาก" },
+  receipt: { title: "รูปกล่องตอนรับของ", stamp: "รับของ", button: "ถ่ายรูปกล่อง" },
+};
+
+export default function PackPhotos({ value, onChange, farmName, saved = [], stage = "pack", endpoint = "/api/pack-photos", batchId, optionalText, onBusy }: {
   value: PackPhoto[]; onChange: (v: PackPhoto[]) => void; farmName: string;
-  /** "harvest" = the photo taken at harvest (วันที่เก็บเกี่ยว evidence); default is the packing photo */
-  stage?: "pack" | "harvest";
+  /** "harvest" = the photo taken at harvest (วันที่เก็บเกี่ยว evidence); default is the packing photo; "label" / "receipt" are
+   *  taken after the round is saved (photos of a lot by its farm or its carrier, sent to /api/lot-photos) */
+  stage?: PhotoStage;
   /** ids already saved on the lot (edit) */
   saved?: string[];
+  /** where photos go; "/api/lot-photos" needs `batchId` and a removed photo is deleted at once */
+  endpoint?: string;
+  batchId?: string;
+  /** replaces "(ไม่บังคับ · สูงสุด 3 รูป)" next to the title, e.g. "(บังคับเมื่อเสียหาย · สูงสุด 3 รูป)" */
+  optionalText?: string;
+  onBusy?: (busy: boolean) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
+  const setBusy = (b: boolean) => { setBusyState(b); onBusy?.(b); };
   const [err, setErr] = useState<string | null>(null);
   const harvest = stage === "harvest";
-  const alt = harvest ? "รูปถ่ายตอนเก็บเกี่ยว" : "รูปถ่ายตอนแพ็ก";
+  const lotMode = endpoint !== "/api/pack-photos";
+  const T = STAGE_TEXT[stage];
+  const alt = T.title;
 
   async function add(file?: File | null) {
     if (!file) return;
@@ -50,13 +68,14 @@ export default function PackPhotos({ value, onChange, farmName, saved = [], stag
       const fromFile = file.lastModified ? new Date(file.lastModified).toISOString() : undefined;
       const takenAt = exif ?? fromFile;
       const srcHash = await hashFile(file); // before shrinking, so the same original always gives the same hash
-      const blob = await shrinkImage(file, 1280, 0.82, { left: `${harvest ? "เก็บเกี่ยว" : "แพ็ก"} ${packTime(takenAt ?? new Date().toISOString())} · ${farmName}`, right: "Corta" });
+      const blob = await shrinkImage(file, 1280, 0.82, { left: `${T.stamp} ${packTime(takenAt ?? new Date().toISOString())} · ${farmName}`, right: "Corta" });
       const fd = new FormData();
       fd.append("file", blob, "pack.jpg");
       fd.append("stage", stage);
+      if (batchId) fd.append("batchId", batchId);
       if (srcHash) fd.append("srcHash", srcHash);
       if (takenAt) { fd.append("takenAt", takenAt); fd.append("takenSrc", exif ? "exif" : "file"); }
-      const r = await fetch("/api/pack-photos", { method: "POST", body: fd });
+      const r = await fetch(endpoint, { method: "POST", body: fd });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || "อัปโหลดรูปไม่สำเร็จ");
       onChange([...value, d as PackPhoto]);
@@ -65,12 +84,13 @@ export default function PackPhotos({ value, onChange, farmName, saved = [], stag
   }
   function remove(p: PackPhoto) {
     onChange(value.filter((x) => x.id !== p.id));
-    if (!saved.includes(p.id)) fetch(`/api/pack-photos/${p.id}`, { method: "DELETE" }).catch(() => undefined);
+    if (lotMode) fetch(`${endpoint}/${p.id}`, { method: "DELETE" }).catch(() => undefined);
+    else if (!saved.includes(p.id)) fetch(`/api/pack-photos/${p.id}`, { method: "DELETE" }).catch(() => undefined);
   }
 
   return (
     <div className="space-y-2">
-      <p className="text-[13px] font-medium text-slate-700">{harvest ? "รูปถ่ายตอนเก็บเกี่ยว" : "รูปถ่ายตอนแพ็ก"} <span className="font-normal text-slate-400">(ไม่บังคับ · สูงสุด {MAX_PACK_PHOTOS} รูป)</span></p>
+      <p className="text-[13px] font-medium text-slate-700">{T.title} <span className="font-normal text-slate-400">{optionalText ?? `(ไม่บังคับ · สูงสุด ${MAX_PACK_PHOTOS} รูป)`}</span></p>
       <div className="flex flex-wrap gap-3">
         {value.map((p) => (
           <figure key={p.id} className="w-[150px] overflow-hidden rounded-[10px] border border-slate-200 bg-white">
@@ -89,13 +109,13 @@ export default function PackPhotos({ value, onChange, farmName, saved = [], stag
         {value.length < MAX_PACK_PHOTOS ? (
           <label className={`flex h-[150px] w-[150px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-[10px] border-2 border-dashed border-slate-300 text-[12px] text-slate-500 hover:border-brand-pink hover:text-brand-pink ${busy ? "pointer-events-none opacity-60" : ""}`}>
             {busy ? <Loader2 size={22} className="animate-spin" /> : <Camera size={22} />}
-            {busy ? "กำลังอัปโหลด…" : harvest ? "ถ่ายรูปตอนเก็บเกี่ยว" : "ถ่ายรูปตอนแพ็ก"}
+            {busy ? "กำลังอัปโหลด…" : T.button}
             <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { add(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
         ) : null}
       </div>
       {err ? <p className="text-[12px] text-[#ee443f]">{err}</p> : null}
-      <p className="text-[11px] leading-relaxed text-slate-400">{harvest ? "ถ่ายตอนเก็บเกี่ยวด้วยปุ่มนี้ ระบบเก็บเวลาที่รูปขึ้นระบบไว้เป็นหลักฐาน รูปที่ถ่ายภายใน 24 ชั่วโมงก่อนอัปโหลดจะได้ป้าย \"ยืนยันเวลา\"" : "ระบบประทับวันเวลาลงบนรูป และเทียบเวลาถ่ายกับเวลาอัปโหลด รูปที่ถ่ายภายใน 24 ชั่วโมงก่อนอัปโหลดจะได้ป้าย \"ยืนยันเวลา\""}</p>
+      <p className="text-[11px] leading-relaxed text-slate-400">{lotMode ? "ระบบประทับวันเวลาลงบนรูป และเทียบเวลาถ่ายกับเวลาอัปโหลด รูปนี้ดูได้เฉพาะผู้เกี่ยวข้อง ไม่แสดงบนหน้า QR" : harvest ? "ถ่ายตอนเก็บเกี่ยวด้วยปุ่มนี้ ระบบเก็บเวลาที่รูปขึ้นระบบไว้เป็นหลักฐาน รูปที่ถ่ายภายใน 24 ชั่วโมงก่อนอัปโหลดจะได้ป้าย \"ยืนยันเวลา\"" : "ระบบประทับวันเวลาลงบนรูป และเทียบเวลาถ่ายกับเวลาอัปโหลด รูปที่ถ่ายภายใน 24 ชั่วโมงก่อนอัปโหลดจะได้ป้าย \"ยืนยันเวลา\""}</p>
     </div>
   );
 }

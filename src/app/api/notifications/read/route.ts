@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { guard } from "@/lib/api-guard";
-import { markNotificationsRead } from "@/lib/store";
+import { markNotificationsRead, markOrgNotificationsRead, markKynNotificationsRead } from "@/lib/store";
 
-// POST /api/notifications/read — mark every notification of the caller's farm as read.
+// POST /api/notifications/read — marks the caller's OWN bell as read: a farm its supplier rows, a carrier account its
+// company's rows (org_code), KYN the KYN rows. Nothing is taken from the request, so nobody can touch another bell.
 export async function POST() {
-  const g = await guard(["supplier"]);
+  const g = await guard(["supplier", "logistic", "kyn"]);
   if (g.deny) return g.deny;
-  if (g.user.supplierId) await markNotificationsRead(g.user.supplierId);
+  if (g.user.role === "supplier") { if (g.user.supplierId) await markNotificationsRead(g.user.supplierId); }
+  else if (g.user.role === "logistic") { if (g.user.orgCode) await markOrgNotificationsRead(g.user.orgCode); }
+  else await markKynNotificationsRead();
   return NextResponse.json({ ok: true });
 }

@@ -1,10 +1,11 @@
 import { requireRole } from "@/lib/auth";
-import { getMembers, getInvites } from "@/lib/store";
+import { getMembers, getInvites, getSuppliers } from "@/lib/store";
 import { orgOf } from "@/lib/api-guard";
 import { logisticAccess, getBranches, orgUsers, myLots } from "@/lib/logistic-org";
 import TeamManager from "@/components/TeamManager";
 import BranchManager, { type BranchView } from "@/components/BranchManager";
 import CompanyNameEdit from "@/components/CompanyNameEdit";
+import FarmPrintRights, { type FarmPrintRow } from "@/components/FarmPrintRights";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +52,15 @@ export default async function LogisticSettingsPage() {
       content: <BranchManager company={access.org.company} join={{ token: access.org.joinToken ?? null, createdAt: access.org.joinCreatedAt, createdBy: access.org.joinCreatedBy }} branches={views} />,
     };
   }
-  return <TeamManager members={members} invites={invites} orgName={orgName} accent="blue" joinedAt={user.createdAt} extraTab={extraTab}
+  // farms bound to this company (its sign-up link): the head office switches any, a branch only its own
+  const branchNames = new Map((access.org ? await getBranches(access.org.orgCode) : []).map((b) => [b.id, b.name]));
+  const farms: FarmPrintRow[] = !access.org ? [] : (await getSuppliers())
+    .filter((f) => f.carrierOrg === access.org!.orgCode && (access.hq || f.carrierBranchId === access.branch?.id))
+    .sort((x, y) => x.farmName.localeCompare(y.farmName, "th"))
+    .map((f) => ({ id: f.id, code: f.code, farmName: f.farmName, branch: f.carrierBranchId ? branchNames.get(f.carrierBranchId) : undefined, canPrint: !!f.canPrint, mayEdit: access.state === "active" && (access.hq || f.carrierBranchId === access.branch?.id) }));
+  return <div className="space-y-6"><TeamManager members={members} invites={invites} orgName={orgName} accent="blue" joinedAt={user.createdAt} extraTab={extraTab}
     orgAction={access.hq && access.org && access.state === "active" ? <CompanyNameEdit company={access.org.company} /> : undefined}
-    title="จัดการระบบ" subtitle={access.hq ? "จัดการสมาชิก คำเชิญ และสาขาของบริษัท" : "จัดการสมาชิกและคำเชิญของสาขา"} />;
+    title="จัดการระบบ" subtitle={access.hq ? "จัดการสมาชิก คำเชิญ และสาขาของบริษัท" : "จัดการสมาชิกและคำเชิญของสาขา"} />
+    <FarmPrintRights rows={farms} />
+  </div>;
 }

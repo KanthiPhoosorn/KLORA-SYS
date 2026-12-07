@@ -5,7 +5,7 @@
 import { scryptSync, randomBytes, timingSafeEqual, createHmac } from "crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { getUsers, getSupplier } from "./store";
+import { getUserById, getSupplier } from "./store";
 import { logisticAccess } from "./logistic-org";
 import type { User, UserRole } from "./types";
 
@@ -102,8 +102,7 @@ export async function getCurrentUser(): Promise<User | null> {
   if (!token) return null;
   const userId = verifyToken(token);
   if (!userId) return null;
-  const users = await getUsers();
-  const user = users.find((u) => u.id === userId) ?? null;
+  const user = await getUserById(userId);
   if (!user || user.status === "suspended") return null;
   // a disabled branch / suspended company locks its logistic logins out at once
   if (user.role === "logistic" && (await logisticAccess(user)).state === "blocked") return null;

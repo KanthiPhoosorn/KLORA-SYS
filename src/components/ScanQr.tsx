@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Camera, CameraOff, CheckCircle2, Loader2, ScanLine } from "lucide-react";
-import { packTime } from "@/lib/pack-photo";
+import { packTime, MAX_PACK_PHOTOS, type PackPhoto } from "@/lib/pack-photo";
+import PackPhotos from "@/components/PackPhotos";
 import { formatThaiDate } from "@/components/DateField";
 import { useQrCamera } from "@/components/useQrCamera";
 
@@ -32,6 +33,10 @@ export default function ScanQr({ initialLot = "" }: { initialLot?: string }) {
   const [cond, setCond] = useState<"ok" | "damaged" | "">("");
   const [note, setNote] = useState("");
   const [tracking, setTracking] = useState("");
+  const [photos, setPhotos] = useState<PackPhoto[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photosRef = useRef<PackPhoto[]>([]);
+  photosRef.current = photos;
   const [busy, setBusy] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -43,6 +48,9 @@ export default function ScanQr({ initialLot = "" }: { initialLot?: string }) {
     setCode(id);
     setLooking(true); setLookErr(null); setLot(null); setDone(null); setFormErr(null);
     setCond(""); setNote(""); setTracking("");
+    // receipt photos of the lot we are leaving were never sent: drop them so they cannot go to another lot
+    for (const p of photosRef.current) fetch(`/api/lot-photos/${p.id}`, { method: "DELETE" }).catch(() => undefined);
+    setPhotos([]);
     try {
       const r = await fetch(`/api/batches/${encodeURIComponent(id)}`);
       const d = await r.json().catch(() => ({}));
@@ -64,15 +72,16 @@ export default function ScanQr({ initialLot = "" }: { initialLot?: string }) {
     setFormErr(null);
     if (!cond) { setFormErr("กรุณาเลือกสภาพสินค้า"); return; }
     if (cond === "damaged" && !note.trim()) { setFormErr("กรุณาระบุความเสียหาย"); return; }
+    if (cond === "damaged" && !photos.length) { setFormErr("กรุณาถ่ายรูปกล่องที่เสียหาย"); return; }
     setBusy(true);
     try {
       const r = await fetch(`/api/batches/${encodeURIComponent(lot.id)}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "receive", condition: cond, note: note.trim() || undefined, trackingNo: tracking.trim() || undefined }),
+        body: JSON.stringify({ action: "receive", condition: cond, note: note.trim() || undefined, trackingNo: tracking.trim() || undefined, photoIds: photos.map((p) => p.id) }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) setFormErr(d.error || "บันทึกไม่สำเร็จ");
-      else { setDone(`รับของล็อต ${lot.id} แล้ว`); setLot(null); }
+      else { setDone(`รับของล็อต ${lot.id} แล้ว`); setLot(null); setPhotos([]); }
     } catch { setFormErr("เชื่อมต่อไม่ได้ ลองอีกครั้ง"); }
     setBusy(false);
   }
@@ -132,12 +141,14 @@ export default function ScanQr({ initialLot = "" }: { initialLot?: string }) {
                   ))}
                 </div>
               </div>
+              <PackPhotos stage="receipt" endpoint="/api/lot-photos" batchId={lot.id} farmName={lot.farmName} value={photos} onChange={setPhotos} onBusy={setPhotoBusy}
+                optionalText={cond === "damaged" ? `(ต้องมีเมื่อเสียหาย · สูงสุด ${MAX_PACK_PHOTOS} รูป)` : undefined} />
               <div>
                 <label className="mb-1 block text-[13px] font-medium text-slate-700">หมายเหตุ{cond === "damaged" ? <span className="text-[#ee443f]"> *</span> : <span className="font-normal text-slate-400"> (ไม่บังคับ)</span>}</label>
                 <textarea value={note} onChange={(e) => setNote(e.target.value.slice(0, 300))} rows={2} placeholder={cond === "damaged" ? "ระบุความเสียหาย" : ""} className={inputCls} />
               </div>
               {formErr ? <p className="text-[12px] text-[#ee443f]">{formErr}</p> : null}
-              <button type="button" onClick={confirm} disabled={busy} className="inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-[8px] bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
+              <button type="button" onClick={confirm} disabled={busy || photoBusy} className="inline-flex h-[42px] w-full items-center justify-center gap-2 rounded-[8px] bg-blue-600 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
                 {busy ? <Loader2 size={16} className="animate-spin" /> : null} ยืนยันรับของ
               </button>
             </div>

@@ -22,7 +22,7 @@ export default function NotificationBell({ notifs }: { notifs: Notification[] })
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const unread = !seen && notifs.some((n) => n.supplierId && !n.read);
+  const unread = !seen && notifs.some((n) => (n.supplierId || n.audience) && !n.read);
 
   // Opening the panel marks everything read (server-side) and clears the dot at once.
   useEffect(() => {

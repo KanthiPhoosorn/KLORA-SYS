@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { stampLater } from "@/lib/stamp";
 import { getBatches, getBatchesBySupplier, getBatch, setPackPhotos, addBatch, getSupplier, computeBatch, addNotification, addBatchEvent } from "@/lib/store";
 import { unitsOf, perUnitLabel } from "@/lib/produce";
 import { getCurrentUser } from "@/lib/auth";
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
       const ids = (k: string) => (Array.isArray(body[k]) ? (body[k] as unknown[]).map(String) : []);
       await setPackPhotos(supplierId, batch.id, ids("packPhotoIds"));
       await setPackPhotos(supplierId, batch.id, ids("harvestPhotoIds"), "harvest");
+      stampLater(batch.id); // the lot code band, added after the response
     }
     const from = body.copiedFrom ? await getBatch(String(body.copiedFrom)) : null; // คัดลอกรายการ
     await addBatchEvent({ batchId: batch.id, actorId: user.id, actorName: user.username, action: "create", detail: from && from.supplierId === supplierId ? { copiedFrom: from.id } : undefined });

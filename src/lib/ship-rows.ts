@@ -1,11 +1,13 @@
 // Batches + print log → the rows of the farm's shipments table (overview + ประวัติการส่งออก).
 import type { Batch, PrintLog } from "./types";
 import type { ShipRow } from "@/components/ShipmentsTable";
+import type { PackPhoto } from "./pack-photo";
 import { thaiDateShort } from "./format";
 import { quantityLabel, categoryOf } from "./produce";
 
-export function toShipRows(batches: Batch[], prints: PrintLog[]): ShipRow[] {
+export function toShipRows(batches: Batch[], prints: PrintLog[], labelPhotos: Record<string, PackPhoto[]> = {}): ShipRow[] {
   const printed = new Set(prints.filter((p) => !p.cancelled && p.batchId).map((p) => p.batchId!));
+  const byFarm = new Set(prints.filter((p) => !p.cancelled && p.batchId && p.printedRole === "supplier").map((p) => p.batchId!));
   return [...batches]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((b) => ({
@@ -25,6 +27,8 @@ export function toShipRows(batches: Batch[], prints: PrintLog[]): ShipRow[] {
       weightKg: b.shippedWeightKg,
       status: b.cancelledAt ? "cancelled" : printed.has(b.id) ? "printed" : "wait",
       cancelReason: b.cancelReason,
+      printedByFarm: byFarm.has(b.id),
+      labelPhotos: labelPhotos[b.id],
     }));
 }
 

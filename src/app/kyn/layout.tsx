@@ -1,7 +1,9 @@
-import { Bell } from "lucide-react";
 import { requireRole } from "@/lib/auth";
 import PortalShell, { type PortalNavItem } from "@/components/portal/PortalShell";
 import AccountButton from "@/components/portal/AccountButton";
+import NotificationBell from "@/components/NotificationBell";
+import { getKynNotifications } from "@/lib/store";
+import { countOpenClaims } from "@/lib/claims";
 
 export const dynamic = "force-dynamic";
 
@@ -14,25 +16,28 @@ const ITEMS: PortalNavItem[] = [
   { href: "/kyn/factors", label: "ค่าสัมประสิทธิ์ (EF)", icon: "sliders" },
   { href: "/kyn/packaging", label: "ตารางบรรจุภัณฑ์", icon: "file" },
   { href: "/kyn/review", label: "รายการรอตรวจสอบ", icon: "inbox" },
+  { href: "/kyn/claims", label: "รายการเคลม", icon: "inbox" },
   { href: "/kyn/log", label: "Action Log", icon: "history" },
   { href: "/kyn/qrlog", label: "Shipment / QR Log", icon: "qr" },
 ];
 
 export default async function KynLayout({ children }: { children: React.ReactNode }) {
   const user = await requireRole("kyn");
+  const notifs = await getKynNotifications();
+  const open = await countOpenClaims(user).catch(() => 0);
 
   const header = (
     <>
       <div className="hidden min-w-0 truncate text-lg font-semibold text-slate-800 sm:block">KYN Console</div>
       <div className="ml-auto flex items-center gap-4">
-        <button className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-slate-100"><Bell size={18} /></button>
+        <NotificationBell notifs={notifs} />
         <AccountButton label="KYN ID" id={user.username} profileHref="/kyn/profile" avatar={user.avatar} />
       </div>
     </>
   );
 
   return (
-    <PortalShell accent="purple" items={ITEMS} header={header} account={{ label: "KYN ID", id: user.username }}>
+    <PortalShell accent="purple" items={ITEMS.map((it) => (it.href === "/kyn/claims" ? { ...it, badge: open } : it))} header={header} account={{ label: "KYN ID", id: user.username }}>
       {children}
     </PortalShell>
   );

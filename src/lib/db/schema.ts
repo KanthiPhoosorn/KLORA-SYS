@@ -77,6 +77,7 @@ export const suppliers = pgTable("suppliers", {
   carrierBranchId: text("carrier_branch_id"), // → logistic_branches.id
   carrierLink: text("carrier_link"),
   productPhotos: jsonb("product_photos").$type<Record<string, string>>(), // product type → "/api/media/<id>"
+  canPrint: boolean("can_print"), // the carrier lets this farm print its own QR labels (null = no), scripts/add-claims.ts
 });
 
 // Reusable packaging registry (บรรจุภัณฑ์หมุนเวียน).
@@ -312,6 +313,8 @@ export const notifications = pgTable("notifications", {
   kind: text("kind").$type<Notification["kind"]>().notNull(),
   createdAt: text("created_at").notNull(),
   read: boolean("read"),
+  orgCode: text("org_code"), // a bell row for a carrier org (audience "org"), scripts/add-claims.ts
+  audience: text("audience").$type<"org" | "kyn">(), // null = a legacy farm row
 });
 
 export const prints = pgTable("prints", {
@@ -324,6 +327,7 @@ export const prints = pgTable("prints", {
   printedAt: text("printed_at").notNull(),
   cancelled: boolean("cancelled"),
   orgCode: text("org_code"), // the carrier org that printed the QR (scripts/add-ratings.ts)
+  printedRole: text("printed_role"), // "supplier" when the farm printed it itself (scripts/add-claims.ts)
 });
 
 // Photos taken while packing a round (scripts/add-pack-photos.ts) — batch_id NULL until the round is saved.
@@ -340,6 +344,67 @@ export const packPhotos = pgTable("pack_photos", {
   createdBy: text("created_by"),
   stage: text("stage").notNull().default("pack"), // "pack" | "harvest"
   srcHash: text("src_hash"), // SHA-256 of the original file, to spot a photo reused on another lot
+  dhash: text("dhash"), // 64-bit difference hash (hex) for the similar-photo check, scripts/add-claims.ts
+  similarTo: text("similar_to"), // photo / lot ids flagged as similar (staff only)
+  stampedLot: text("stamped_lot"), // the lot code burned into the display copy
+  originalUrl: text("original_url"), // the untouched original file (Vercel Blob), when enabled
+});
+
+// Product claims from the QR page (scripts/add-claims.ts). The claimant has no account: a private link with a token
+// (only its sha256 is stored). Never read by the public QR pages.
+export const claims = pgTable("claims", {
+  id: text("id").primaryKey(), // CLM-YYMM-NNNN
+  batchId: text("batch_id").notNull().references(() => batches.id, { onDelete: "cascade", onUpdate: "cascade" }),
+  supplierId: text("supplier_id").notNull(),
+  carrierOrg: text("carrier_org"),
+  status: text("status").$type<"received" | "reviewing" | "need_info" | "closed">().notNull(),
+  cause: text("cause").notNull(),
+  damagedQty: doublePrecision("damaged_qty"),
+  damagedUnit: text("damaged_unit"),
+  description: text("description"),
+  claimantName: text("claimant_name").notNull(),
+  claimantPhone: text("claimant_phone"),
+  claimantEmail: text("claimant_email"),
+  verifiedVia: text("verified_via"), // "sms" | "email"
+  verifiedAt: text("verified_at"),
+  consentAt: text("consent_at").notNull(),
+  consentVersion: text("consent_version").notNull(),
+  accessHash: text("access_hash").notNull(),
+  sentTo: text("sent_to"),
+  sentAt: text("sent_at"),
+  outcome: text("outcome"),
+  outcomeAmount: doublePrecision("outcome_amount"),
+  outcomeNote: text("outcome_note"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});
+
+export const claimPhotos = pgTable("claim_photos", {
+  id: text("id").primaryKey(),
+  claimId: text("claim_id").references(() => claims.id, { onDelete: "cascade", onUpdate: "cascade" }), // null until submitted
+  batchId: text("batch_id").notNull(),
+  uploadKey: text("upload_key"),
+  kind: text("kind").notNull(), // box | waybill | product
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  data: text("data").notNull(),
+  takenAt: text("taken_at"),
+  takenSrc: text("taken_src").notNull(),
+  uploadedAt: text("uploaded_at").notNull(),
+  srcHash: text("src_hash"),
+  dhash: text("dhash"),
+  similarTo: text("similar_to"),
+});
+
+export const claimEvents = pgTable("claim_events", {
+  id: text("id").primaryKey(),
+  claimId: text("claim_id").notNull().references(() => claims.id, { onDelete: "cascade", onUpdate: "cascade" }),
+  at: text("at").notNull(),
+  actorId: text("actor_id"),
+  actorName: text("actor_name"),
+  actorRole: text("actor_role").notNull(),
+  action: text("action").notNull(),
+  detail: jsonb("detail").$type<Record<string, unknown>>(),
 });
 
 // Public farm / product photos for the QR page (scripts/add-media.ts).

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { getBatch, getSupplier, activePrintOf, carrierOfLot, ratingSummary, getMyRating, getPackPhotos } from "@/lib/store";
@@ -10,7 +11,7 @@ import { thaiDateShort, thaiDateFull, isDashValue } from "@/lib/format";
 import Co2eDisclosure from "@/components/Co2eDisclosure";
 import { SavePassport, FarmSheet } from "@/components/TraceClient";
 import { certAppliesTo, certTitle } from "@/lib/certs";
-import { MapPin, Phone, ShieldCheck, Award, Thermometer, AlertTriangle, Scissors, ClipboardCheck, Truck, PackageCheck, Flower, Apple, Carrot, Package, Leaf, CalendarDays, Clock, Cloud, type LucideIcon } from "lucide-react";
+import { MapPin, Phone, ShieldCheck, Award, Thermometer, AlertTriangle, Scissors, ClipboardCheck, Truck, PackageCheck, Flower, Apple, Carrot, Package, Leaf, CalendarDays, Clock, Cloud, TriangleAlert, type LucideIcon } from "lucide-react";
 import {
   categoryOf, categoryLabel, quantityLabel, pieceLabel, perUnitLabel, harvestLabel, ageLabel, batchCo2e,
   ripenessAtScan, shelfLifeLeft, coldChainWarning, RIPENESS_LABEL,
@@ -47,7 +48,7 @@ export default async function TracePage({ params }: { params: Promise<{ batchId:
   const rater = (await cookies()).get(RATER_COOKIE)?.value;
   const [summary, mine, packPhotos] = await Promise.all([ratingSummary(supplier.id, carrier?.key), rater ? getMyRating(batch.id, rater) : null, getPackPhotos(batch.id)]);
   const harvestPhotos = packPhotos.filter((p) => p.stage === "harvest");
-  const packOnly = packPhotos.filter((p) => p.stage !== "harvest");
+  const packOnly = packPhotos.filter((p) => p.stage === "pack"); // label and receipt photos are never public
   const harvestShotAt = harvestPhotoAt(harvestPhotos);
 
   const category = categoryOf(batch);
@@ -270,6 +271,11 @@ export default async function TracePage({ params }: { params: Promise<{ batchId:
         {print && !batch.cancelledAt ? (
           <RateLot batchId={batch.id} farmName={supplier.farmName} carrierName={carrier?.name} mine={mine ? { farm: mine.farmStars, transport: mine.transportStars, comment: mine.comment } : null} />
         ) : null}
+
+        {/* แจ้งปัญหาสินค้า: its own link, apart from the stars. This page reads nothing from the claims tables. */}
+        <Link data-no-capture href={`/t/${batch.id}/claim`} className="flex items-center justify-center gap-2 rounded-2xl bg-white px-4 py-3 text-[14px] font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 active:bg-slate-50">
+          <TriangleAlert size={16} className="text-[#EE2C34]" /> แจ้งปัญหาสินค้า
+        </Link>
 
         <div className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-400">
           <ShieldCheck size={13} /> ข้อมูลยืนยันโดย Corta · {supplier.code ?? supplier.id} · {batch.id}{batch.destination ? ` · ปลายทาง ${batch.destination}` : ""}

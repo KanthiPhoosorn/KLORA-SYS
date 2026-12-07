@@ -1,5 +1,5 @@
 import { requireRole } from "@/lib/auth";
-import { getSupplier, getBatchesBySupplier, getPrints, getRatings } from "@/lib/store";
+import { getSupplier, getBatchesBySupplier, getPrints, getRatings, getLabelPhotosFor } from "@/lib/store";
 import RatingsCard from "@/components/RatingsCard";
 import { MetricCard, BarChart, Card } from "@/components/ui";
 import ProLock from "@/components/ProLock";
@@ -104,7 +104,7 @@ export default async function SupplierOverview({ searchParams }: { searchParams:
       {/* Latest shipments — ✏️ opens the manage menu in place (Thai Post doc §5) */}
       <div className="space-y-3">
         <h2 className="text-lg font-bold text-slate-800">รายการจัดส่งล่าสุด</h2>
-        <ShipmentsTable rows={toShipRows(inCat, prints).slice(0, 8)} />
+        <ShipmentsTable rows={toShipRows(inCat, prints, await getLabelPhotosFor(inCat.map((b) => b.id))).slice(0, 8)} farmName={supplier?.farmName ?? ""} canPrint={!!supplier?.canPrint && !!supplier?.carrierOrg} />
       </div>
 
       {/* buyers' ratings from the QR page (Thai Post doc §15) */}

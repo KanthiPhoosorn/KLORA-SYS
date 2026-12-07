@@ -1,10 +1,13 @@
 import Link from "next/link";
-import { Bell, LifeBuoy } from "lucide-react";
+import { LifeBuoy } from "lucide-react";
 import { requireRole } from "@/lib/auth";
 import { logisticAccess } from "@/lib/logistic-org";
 import { RECORDS_EXPORTS } from "@/lib/carriers";
 import PortalShell, { type PortalNavItem } from "@/components/portal/PortalShell";
 import AccountButton from "@/components/portal/AccountButton";
+import NotificationBell from "@/components/NotificationBell";
+import { getOrgNotifications } from "@/lib/store";
+import { countOpenClaims } from "@/lib/claims";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +15,7 @@ export default async function LogisticLayout({ children }: { children: React.Rea
   const user = await requireRole("logistic");
   const access = await logisticAccess(user); // pending accounts never get here — requireRole sends them to /logistic/waiting
 
+  const notifs = user.orgCode ? await getOrgNotifications(user.orgCode) : [];
   const exports = !access.org || RECORDS_EXPORTS.includes(access.org.providerType);
   const items: PortalNavItem[] = [
     { href: "/logistic", label: "ภาพรวม", icon: "home", exact: true },
@@ -21,6 +25,7 @@ export default async function LogisticLayout({ children }: { children: React.Rea
     { href: "/logistic/scan", label: "สแกนรับของ", icon: "qr" },
     // the per-branch comparison belongs to the head office; a branch sees only itself
     ...(access.hq ? [{ href: "/logistic/branches", label: "ข้อมูลรายสาขา", icon: "building" } as PortalNavItem] : []),
+    { href: "/logistic/claims", label: "รายการเคลม", icon: "inbox", badge: await countOpenClaims(user).catch(() => 0) },
     { href: "/logistic/history", label: "ประวัติ", icon: "file" },
     { href: "/logistic/settings", label: "จัดการระบบ", icon: "users" },
   ];
@@ -39,7 +44,7 @@ export default async function LogisticLayout({ children }: { children: React.Rea
         <Link href="/logistic/settings" className="hidden items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-800 sm:flex">
           <LifeBuoy size={16} /> Help center
         </Link>
-        <button className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-slate-100"><Bell size={18} /></button>
+        <NotificationBell notifs={notifs} />
         <AccountButton label="ID" id={user.orgCode ?? user.username} profileHref="/logistic/profile" avatar={user.avatar} />
       </div>
     </>

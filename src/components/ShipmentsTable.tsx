@@ -4,8 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, ExternalLink, Loader2, Pencil } from "lucide-react";
+import { Camera, CheckCircle2, ExternalLink, Loader2, Pencil } from "lucide-react";
 import Modal from "@/components/Modal";
+import PackPhotos from "@/components/PackPhotos";
+import type { PackPhoto } from "@/lib/pack-photo";
 import { CategoryTag } from "@/components/CategoryFilter";
 import { CATEGORY_LABEL } from "@/lib/master-data";
 import { awbUrl, parcelTrackingUrl } from "@/lib/tracking";
@@ -35,6 +37,10 @@ export interface ShipRow {
   weightKg?: number;
   status: "wait" | "printed" | "cancelled";
   cancelReason?: string;
+  /** the farm printed this QR itself (it may print the sheet again) */
+  printedByFarm?: boolean;
+  /** รูปกล่องพร้อมฉลาก already on the lot (private: never on the QR page) */
+  labelPhotos?: PackPhoto[];
 }
 
 const STATUS = {
@@ -47,9 +53,13 @@ const selCls = "w-full rounded-[5px] border border-gray-300 bg-white px-3 py-2 t
 const inputCls = "w-full rounded-[8px] border border-gray-300 bg-white px-3 py-2.5 text-[14px] text-black outline-none focus:border-brand-pink";
 
 export default function ShipmentsTable({
-  rows, filters = false, highlight, emptyText = "ยังไม่มีรอบส่งออก",
+  rows, farmName = "", canPrint = false, filters = false, highlight, emptyText = "ยังไม่มีรอบส่งออก",
 }: {
   rows: ShipRow[];
+  /** printed on the stamp of a label photo */
+  farmName?: string;
+  /** the bound carrier switched "สิทธิ์พิมพ์ QR ของสวน" on: the farm may print its own QR labels */
+  canPrint?: boolean;
   /** ประวัติการส่งออก: show the filter bar */
   filters?: boolean;
   /** a lot to highlight (just edited) */
@@ -58,7 +68,9 @@ export default function ShipmentsTable({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState<string | null>(null);
-  const [modal, setModal] = useState<{ type: "cancel" | "track"; row: ShipRow } | null>(null);
+  const [modal, setModal] = useState<{ type: "cancel" | "track" | "label"; row: ShipRow } | null>(null);
+  const [labelShots, setLabelShots] = useState<PackPhoto[]>([]);
+  const [shotBusy, setShotBusy] = useState(false);
   const [reason, setReason] = useState("");
   const [reasonOther, setReasonOther] = useState("");
   const [trackNo, setTrackNo] = useState("");
@@ -89,7 +101,7 @@ export default function ShipmentsTable({
     if (open === id) { setOpen(null); return; }
     const b = el.getBoundingClientRect();
     const right = Math.max(8, window.innerWidth - b.right);
-    setMenuAt(b.bottom + 250 > window.innerHeight ? { bottom: window.innerHeight - b.top + 4, right } : { top: b.bottom + 4, right });
+    setMenuAt(b.bottom + 360 > window.innerHeight ? { bottom: window.innerHeight - b.top + 4, right } : { top: b.bottom + 4, right });
     setOpen(id);
   };
 
@@ -104,8 +116,9 @@ export default function ShipmentsTable({
     (cat === "all" || r.category === cat) && (dest === "all" || r.destination === dest) && (status === "all" || r.status === status) &&
     (!q.trim() || `${r.id} ${r.trackingNo ?? ""} ${r.awbNo ?? ""} ${(r.awbNo ?? "").replace(/-/g, "")} ${r.shipDate} ${r.cutDate}`.toLowerCase().includes(q.trim().toLowerCase())));
 
-  function openModal(type: "cancel" | "track", row: ShipRow) {
+  function openModal(type: "cancel" | "track" | "label", row: ShipRow) {
     setOpen(null); setErr(null); setReason(""); setReasonOther("");
+    if (type === "label") setLabelShots(row.labelPhotos ?? []);
     setTrackNo(row.trackingNo ?? ""); setTrackKg(row.weightKg ? String(row.weightKg) : "");
     setModal({ type, row });
   }
@@ -127,6 +140,31 @@ export default function ShipmentsTable({
     setBusy(false);
   }
 
+  // พิมพ์ฉลาก QR (farm with the right): log the print, then open the label sheet in a new tab. The tab is opened
+  // first, inside the click, so the browser does not block it.
+  async function printQr(r: ShipRow, log: boolean) {
+    setOpen(null);
+    const w = window.open("", "_blank");
+    try {
+      if (log) {
+        const res = await fetch("/api/prints", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ batchId: r.id }) });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || "พิมพ์ไม่สำเร็จ");
+      }
+      if (w) w.location.href = `/print/labels?ids=${encodeURIComponent(r.id)}`;
+      setToast(log ? `บันทึกการพิมพ์ ${r.id} แล้ว` : `เปิดฉลาก ${r.id} แล้ว`);
+      setTimeout(() => setToast(null), 2500);
+      router.refresh();
+    } catch (e) {
+      w?.close();
+      setToast((e as Error).message);
+      setTimeout(() => setToast(null), 3500);
+    }
+  }
+
+  // photos are saved as they are taken, so closing the box only has to refresh the count on the row
+  function closeLabel() { setModal(null); router.refresh(); }
+
   const menuFor = (r: ShipRow) => {
     const trackName = r.trackingNo ? "แก้เลขพัสดุ" : "ใส่เลขพัสดุ";
     // คัดลอกรายการ: same product + packaging, new dates / destination → a new LOT (any status)
@@ -138,12 +176,16 @@ export default function ShipmentsTable({
       { name: "แก้ไขข้อมูล", why: "พิมพ์ QR แล้ว · แก้ไขไม่ได้" },
       copy,
       r.trackingBy === "carrier" ? { name: "ผู้ขนส่งผูกเลขแล้ว", why: "แก้ได้จากฝั่งผู้ขนส่งเท่านั้น" } : { name: trackName, go: () => openModal("track", r) },
+      ...(r.printedByFarm && canPrint ? [{ name: "พิมพ์ฉลาก QR อีกครั้ง", go: () => void printQr(r, false) }] : []),
+      { name: "ถ่ายรูปกล่องพร้อมฉลาก", go: () => openModal("label", r) },
       { name: "ยกเลิกรายการ", why: "พิมพ์ QR แล้ว · ให้ผู้ขนส่งยกเลิกการพิมพ์ก่อน" },
     ];
     return [
       { name: "แก้ไขข้อมูล", go: () => router.push(`/app/new?edit=${encodeURIComponent(r.id)}`) },
       copy,
       { name: trackName, why: "ใส่ได้หลังพิมพ์ QR แล้ว" },
+      ...(canPrint ? [{ name: "พิมพ์ฉลาก QR", go: () => void printQr(r, true) }] : []),
+      { name: "ถ่ายรูปกล่องพร้อมฉลาก", why: "ถ่ายได้หลังพิมพ์ QR แล้ว" },
       { name: "ยกเลิกรายการ", go: () => openModal("cancel", r), red: true },
     ];
   };
@@ -211,7 +253,9 @@ export default function ShipmentsTable({
               return (
                 <tr key={r.id} className={`border-b border-slate-50 last:border-0 ${off ? "bg-slate-50/70 text-slate-400" : highlight === r.id ? "bg-amber-50" : ""}`}>
                   <td className="whitespace-nowrap px-4 py-3">{r.shipDate}</td>
-                  <td className={`whitespace-nowrap px-4 py-3 font-mono text-[12px] ${off ? "line-through" : "text-slate-700"}`}>{r.id}</td>
+                  <td className={`whitespace-nowrap px-4 py-3 font-mono text-[12px] ${off ? "line-through" : "text-slate-700"}`}>{r.id}
+                    {r.labelPhotos?.length ? <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-sans text-[11px] text-slate-600" title="รูปกล่องพร้อมฉลาก"><Camera size={11} />{r.labelPhotos.length}</span> : null}
+                  </td>
                   {mixed ? <td className="px-4 py-3 text-center"><CategoryTag category={r.category} /></td> : null}
                   <td className="whitespace-nowrap px-4 py-3 text-right tabular">{r.quantity}</td>
                   <td className="px-4 py-3">
@@ -256,7 +300,7 @@ export default function ShipmentsTable({
       </div>
       {!filters && rows.length ? <Link href="/app/history" className="inline-block text-[13px] font-medium text-brand-pink hover:underline">ดูทั้งหมดในประวัติการส่งออก</Link> : null}
 
-      <Modal open={!!modal} onClose={() => setModal(null)} title={modal?.type === "cancel" ? `ยกเลิกรายการ ${modal.row.id} หรือไม่` : `${modal?.row.trackingNo ? "แก้" : "ใส่"}เลขพัสดุ · ${modal?.row.id ?? ""}`}>
+      <Modal open={!!modal} onClose={() => (modal?.type === "label" ? closeLabel() : setModal(null))} title={modal?.type === "cancel" ? `ยกเลิกรายการ ${modal.row.id} หรือไม่` : modal?.type === "label" ? `ถ่ายรูปกล่องพร้อมฉลาก · ${modal.row.id}` : `${modal?.row.trackingNo ? "แก้" : "ใส่"}เลขพัสดุ · ${modal?.row.id ?? ""}`}>
         {modal?.type === "cancel" ? (
           <div className="space-y-3">
             <p className="text-[13px] leading-relaxed text-slate-500">รายการจะเปลี่ยนเป็น “ยกเลิก” ไม่ถูกลบ ดูย้อนหลังได้ และไม่นับในตัวเลขสรุป · บรรจุภัณฑ์หมุนเวียนจะคืนรอบใช้งาน</p>
@@ -269,6 +313,11 @@ export default function ShipmentsTable({
               ))}
             </div>
             {reason === "อื่นๆ" ? <input autoFocus value={reasonOther} onChange={(e) => setReasonOther(e.target.value)} placeholder="ระบุเหตุผล" className={inputCls} /> : null}
+          </div>
+        ) : modal?.type === "label" ? (
+          <div className="space-y-3">
+            <p className="text-[13px] text-slate-500">ถ่ายรูปกล่องที่ติดฉลาก QR แล้ว ก่อนส่งให้ผู้ขนส่ง</p>
+            <PackPhotos stage="label" endpoint="/api/lot-photos" batchId={modal.row.id} farmName={farmName} value={labelShots} onChange={setLabelShots} onBusy={setShotBusy} />
           </div>
         ) : modal ? (
           <div className="space-y-3">
@@ -283,10 +332,14 @@ export default function ShipmentsTable({
         ) : null}
         {err ? <p className="mt-3 rounded-[8px] bg-red-50 px-3 py-2 text-[13px] text-red-600">{err}</p> : null}
         <div className="mt-5 flex justify-end gap-3">
+          {modal?.type === "label" ? (
+            <button type="button" onClick={closeLabel} disabled={shotBusy} className="inline-flex h-[38px] items-center gap-2 rounded-[8px] bg-brand-pink px-6 text-[14px] font-medium text-white hover:opacity-90 disabled:opacity-50">เสร็จสิ้น</button>
+          ) : (
           <button type="button" onClick={confirm} disabled={confirmOff}
             className={`inline-flex h-[38px] items-center gap-2 rounded-[8px] px-6 text-[14px] font-medium text-white disabled:opacity-50 ${modal?.type === "cancel" ? "bg-red-600 hover:bg-red-700" : "bg-brand-pink hover:opacity-90"}`}>
             {busy ? <Loader2 size={15} className="animate-spin" /> : null}{modal?.type === "cancel" ? "ยืนยันยกเลิก" : "บันทึก"}
           </button>
+          )}
         </div>
       </Modal>
     </div>

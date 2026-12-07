@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
-import { getBatchesBySupplier, getPrints } from "@/lib/store";
+import { getBatchesBySupplier, getPrints, getSupplier, getLabelPhotosFor } from "@/lib/store";
 import ShipmentsTable from "@/components/ShipmentsTable";
 import { toShipRows } from "@/lib/ship-rows";
 import { CheckCircle2, Inbox } from "lucide-react";
@@ -11,8 +11,8 @@ export const dynamic = "force-dynamic";
 export default async function HistoryPage({ searchParams }: { searchParams: Promise<{ edited?: string }> }) {
   const user = await requireRole("supplier");
   const { edited } = await searchParams;
-  const [batches, prints] = await Promise.all([getBatchesBySupplier(user.supplierId!), getPrints()]);
-  const rows = toShipRows(batches, prints);
+  const [batches, prints, supplier] = await Promise.all([getBatchesBySupplier(user.supplierId!), getPrints(), getSupplier(user.supplierId!)]);
+  const rows = toShipRows(batches, prints, await getLabelPhotosFor(batches.map((b) => b.id)));
 
   return (
     <div className="space-y-6">
@@ -36,7 +36,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
           </Link>
         </div>
       ) : (
-        <ShipmentsTable rows={rows} filters highlight={edited} />
+        <ShipmentsTable rows={rows} farmName={supplier?.farmName ?? ""} canPrint={!!supplier?.canPrint && !!supplier?.carrierOrg} filters highlight={edited} />
       )}
     </div>
   );

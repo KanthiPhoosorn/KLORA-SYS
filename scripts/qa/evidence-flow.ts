@@ -120,7 +120,15 @@ const HASH = createHmac("sha256", "qa").update(TS).digest("hex"); // any 64 hex 
     log("condition is required", (await recv(C.cookie, { condition: undefined })).status === 400);
     log("damaged needs a note", (await recv(C.cookie, { note: "" })).status === 400);
     log("bad tracking number refused", (await recv(C.cookie, { trackingNo: "a b" })).json.error === "เลขพัสดุไม่ถูกต้อง");
-    const rc = await recv(C.cookie);
+    // 5 Dec 2026: a damaged receipt now needs a photo of the box (POST /api/lot-photos stage=receipt)
+    const noPic = await recv(C.cookie);
+    log("damaged with a note but no photo -> 400", noPic.status === 400 && noPic.json.error === "กรุณาถ่ายรูปกล่องที่เสียหาย", `${noPic.status} ${noPic.json.error}`);
+    const fdr = new FormData(); fdr.append("file", new Blob([JPG], { type: "image/jpeg" }), "r.jpg"); fdr.append("stage", "receipt"); fdr.append("batchId", L3);
+    fdr.append("takenAt", new Date(Date.now() - 60_000).toISOString()); fdr.append("takenSrc", "exif");
+    const rpr = await fetch(BASE + "/api/lot-photos", { method: "POST", headers: { Cookie: `klora_session=${C.cookie}` }, body: fdr });
+    const rpj = await rpr.json().catch(() => ({}));
+    log("carrier uploads the receipt photo", rpr.status === 201 && rpj.stage === "receipt", String(rpr.status));
+    const rc = await recv(C.cookie, { photoIds: [rpj.id] });
     log("receive -> 200 with receivedAt, trackingBy carrier, in_transit", rc.status === 200 && !!rc.json.receivedAt && rc.json.trackingBy === "carrier" && rc.json.trackingNo === TRACK && rc.json.shipmentStatus === "in_transit" && rc.json.receivedCondition === "damaged" && rc.json.receivedBy === C.userId, `${rc.status} ${rc.json.error ?? ""} ${rc.json.shipmentStatus}`);
     const ev = await sql`SELECT detail FROM batch_events WHERE batch_id = ${L3} AND action = 'receive'`;
     log("a receive event was recorded", ev.length === 1 && (ev[0].detail as { condition: string }).condition === "damaged");
@@ -178,6 +186,7 @@ const HASH = createHmac("sha256", "qa").update(TS).digest("hex"); // any 64 hex 
       await sql`DELETE FROM suppliers WHERE id = ANY(${farmIds})`;
     }
     await sql`DELETE FROM rate_limits WHERE key IN (SELECT 'pack-photos:user:' || id FROM users WHERE email = ${EMAIL})`;
+    await sql`DELETE FROM rate_limits WHERE key IN (SELECT 'lot-photos:user:' || id FROM users WHERE org_code IN (SELECT org_code FROM logistic_orgs WHERE company LIKE 'QA ขนส่ง %'))`;
     await sql`DELETE FROM users WHERE email = ${EMAIL}`;
     await cleanupQaCarriers(sql);
     await sql`DELETE FROM rate_limits WHERE key LIKE '%:ip:::1' OR key LIKE 'login:acct:qa_%'`;

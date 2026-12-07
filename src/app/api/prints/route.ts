@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getPrints, addPrint, getBatch, addBatchEvent } from "@/lib/store";
+import { getPrints, addPrint, getBatch, addBatchEvent, getSupplier, activePrintOf } from "@/lib/store";
 import { guard } from "@/lib/api-guard";
 import { lotRefusal, logisticWriteRefusal, myLots } from "@/lib/logistic-org";
 
@@ -15,8 +15,12 @@ export async function GET() {
 }
 
 // POST /api/prints — Thai Post logs a QR label print (feeds the KYN Shipment/QR log).
+// A farm may print its own QR only when its bound carrier switched "สิทธิ์พิมพ์ QR ของสวน" on (suppliers.can_print):
+// its own lot, not cancelled, not printed yet. That print is stored with printed_role "supplier" and the farm's carrier
+// org, so the transport rating still finds the carrier, and it does NOT count as a handover (see isOverdue). Cancelling
+// a print stays with the carrier / KYN (PATCH /api/prints/[id]).
 export async function POST(req: Request) {
-  const g = await guard(["logistic", "kyn"]);
+  const g = await guard(["logistic", "kyn", "supplier"]);
   if (g.deny) return g.deny;
   let body: Record<string, unknown>;
   try {
@@ -24,6 +28,8 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
   }
+
+  if (g.user.role === "supplier") return farmPrint(g.user, body);
 
   const supplierId = String(body.supplierId ?? "").trim();
   if (!supplierId) {
@@ -50,5 +56,22 @@ export async function POST(req: Request) {
     sortingPoint: body.sortingPoint ? String(body.sortingPoint) : undefined,
   });
   if (log.batchId) await addBatchEvent({ batchId: log.batchId, actorId: g.user.id, actorName: g.user.username, action: "print" });
+  return NextResponse.json(log, { status: 201 });
+}
+
+async function farmPrint(user: { id: string; username: string; supplierId?: string }, body: Record<string, unknown>) {
+  const farm = user.supplierId ? await getSupplier(user.supplierId) : null;
+  if (!farm) return NextResponse.json({ error: "ไม่พบฟาร์มของบัญชีนี้" }, { status: 404 });
+  if (!farm.canPrint || !farm.carrierOrg) return NextResponse.json({ error: "ผู้ขนส่งยังไม่ได้เปิดสิทธิ์พิมพ์ QR ให้ฟาร์มนี้" }, { status: 403 });
+  const lot = body.batchId ? await getBatch(String(body.batchId)) : null;
+  if (!lot) return NextResponse.json({ error: "ไม่พบล็อตนี้" }, { status: 404 });
+  if (lot.supplierId !== farm.id) return NextResponse.json({ error: "ไม่มีสิทธิ์ดำเนินการนี้" }, { status: 403 });
+  if (lot.cancelledAt) return NextResponse.json({ error: `${lot.id} ถูกยกเลิกแล้ว พิมพ์ฉลากไม่ได้` }, { status: 409 });
+  if (await activePrintOf(lot.id)) return NextResponse.json({ error: "ล็อตนี้พิมพ์ QR แล้ว" }, { status: 409 });
+  const log = await addPrint({
+    supplierId: farm.id, batchId: lot.id, destination: lot.destination, printedBy: farm.farmName,
+    orgCode: farm.carrierOrg, printedRole: "supplier",
+  });
+  await addBatchEvent({ batchId: lot.id, actorId: user.id, actorName: user.username, action: "print", detail: { by: "supplier" } });
   return NextResponse.json(log, { status: 201 });
 }

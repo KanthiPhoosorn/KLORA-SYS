@@ -1,5 +1,5 @@
 import { requireRole } from "@/lib/auth";
-import { getSuppliers, getPrints } from "@/lib/store";
+import { getSuppliers, getPrints, getLabelPhotosFor } from "@/lib/store";
 import { myLots, logisticAccess } from "@/lib/logistic-org";
 import { carrierLabel } from "@/lib/carriers";
 import LogisticIncoming, { type IncomingRow } from "@/components/LogisticIncoming";
@@ -23,14 +23,18 @@ export default async function LogisticIncomingPage({ searchParams }: { searchPar
   const byId = new Map<string, Supplier>(suppliers.map((s) => [s.id, s]));
   // batchId -> active (non-cancelled) print
   const activePrint = new Map<string, string>();
-  for (const p of prints) if (!p.cancelled && p.batchId) activePrint.set(p.batchId, p.id);
+  const carrierPrinted = new Set<string>(); // a print by the carrier: a handover. A print by the farm itself is not (the box is still at the farm)
+  for (const p of prints) if (!p.cancelled && p.batchId) { activePrint.set(p.batchId, p.id); if (p.printedRole !== "supplier") carrierPrinted.add(p.batchId); }
+  const farmPrinted = { has: (id: string) => activePrint.has(id) && !carrierPrinted.has(id) };
+
+  const labelShots = await getLabelPhotosFor(batches.map((b) => b.id));
 
   const rows: IncomingRow[] = batches
     .filter((b) => b.status === "computed" || b.status === "submitted")
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((b) => {
       const printId = activePrint.get(b.id) ?? null;
-      const dispatched = !!printId; // printed QR = dispatched out of the sorting house
+      const dispatched = !!printId && !farmPrinted.has(b.id); // a carrier-printed QR = dispatched out of the sorting house
       const overdue = isOverdue(b, { printed: dispatched }); // counted to today in Bangkok, not b.ageDays (entry date minus cut date)
       return {
         id: b.id,
@@ -46,6 +50,8 @@ export default async function LogisticIncomingPage({ searchParams }: { searchPar
         printId,
         overdueDays: overdue ? daysSinceBangkok(b.cutDate) : undefined,
         receivedAt: b.receivedAt,
+        farmPrinted: farmPrinted.has(b.id),
+        labelPhotos: labelShots[b.id],
       };
     });
 

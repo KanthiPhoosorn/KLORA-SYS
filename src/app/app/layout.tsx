@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { LifeBuoy } from "lucide-react";
 import { requireRole } from "@/lib/auth";
+import { countOpenClaims } from "@/lib/claims";
 import { getSupplier, getNotifications, remindExpiringCerts, remindOverdueLots } from "@/lib/store";
 import PortalShell, { type PortalNavItem } from "@/components/portal/PortalShell";
 import AccountButton from "@/components/portal/AccountButton";
@@ -14,6 +15,7 @@ const ITEMS: PortalNavItem[] = [
   { href: "/app/new", label: "เพิ่มข้อมูลรอบส่งออก", icon: "plus" },
   { href: "/app/dashboard", label: "แดชบอร์ดคาร์บอน", icon: "chart" },
   { href: "/app/history", label: "ประวัติการส่งออก", icon: "history" },
+  { href: "/app/claims", label: "รายการเคลม", icon: "inbox" },
   { href: "/app/farm", label: "ข้อมูลฟาร์ม", icon: "farm" },
   { href: "/app/settings", label: "จัดการระบบ", icon: "settings" },
 ];
@@ -32,8 +34,9 @@ export default async function SupplierLayout({
 
   // Freemium (Figma "Lock" state): ภาพรวม + แดชบอร์ดคาร์บอน are Pro-only; the rest stay free.
   const isPro = supplier.plan === "pro";
+  const open = await countOpenClaims(user).catch(() => 0);
   const items = ITEMS.map((it) =>
-    !isPro && (it.href === "/app" || it.href === "/app/dashboard") ? { ...it, locked: true } : it,
+    !isPro && (it.href === "/app" || it.href === "/app/dashboard") ? { ...it, locked: true } : it.href === "/app/claims" ? { ...it, badge: open } : it,
   );
 
   const header = (

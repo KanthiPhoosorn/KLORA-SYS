@@ -118,7 +118,7 @@ export default function RoundForm({
   const [toast, setToast] = useState(false);
   const src = edit ?? copyFrom; // what the form starts from
   // packing photos: the farm's own form only (a carrier logging on behalf has none); a copy starts empty
-  const [photos, setPhotos] = useState<PackPhoto[]>(edit ? savedPhotos.filter((p) => p.stage !== "harvest") : []);
+  const [photos, setPhotos] = useState<PackPhoto[]>(edit ? savedPhotos.filter((p) => p.stage === "pack") : []);
   const [harvestPhotos, setHarvestPhotos] = useState<PackPhoto[]>(edit ? savedPhotos.filter((p) => p.stage === "harvest") : []);
   const [distEdited, setDistEdited] = useState(!!edit); // an edit keeps its saved distance until asked to recompute
   const [errs, setErrs] = useState<Errors>({});

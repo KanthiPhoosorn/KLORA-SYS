@@ -16,6 +16,8 @@ export function emailConfigured(): boolean {
 }
 
 export async function sendEmail(mail: Mail): Promise<{ sent: boolean }> {
+  // QA accounts (*.test, an unregistrable TLD) never get real mail, and their codes are not logged: the QA scripts read them from the database
+  if (/\.test$/i.test(mail.to.trim())) return { sent: false };
   const key = process.env.RESEND_API_KEY;
   if (!key) {
     console.log(`[Corta] (email not configured) to=${mail.to} subject=${mail.subject}\n${mail.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()}`);
@@ -56,6 +58,19 @@ export function sendOtpEmail(to: string, code: string) {
         `<p>รหัส OTP ของคุณคือ</p>` +
         `<p style="font-size:28px;font-weight:700;letter-spacing:6px;color:#ff1694">${code}</p>` +
         `<p style="color:#64748b;font-size:13px">รหัสนี้จะหมดอายุใน 10 นาที หากคุณไม่ได้เป็นผู้ร้องขอ กรุณาเพิกเฉยอีเมลฉบับนี้</p>`,
+    ),
+  });
+}
+
+// Claim verification code (the public "แจ้งปัญหาสินค้า" form, src/lib/verify.ts). Only the code, never a link.
+export function sendClaimOtpEmail(to: string, code: string) {
+  return sendEmail({
+    to,
+    subject: "รหัสยืนยันการแจ้งปัญหาสินค้า Corta",
+    html: wrap(
+      `<p>รหัสยืนยันสำหรับการแจ้งปัญหาสินค้าของคุณคือ</p>` +
+        `<p style="font-size:28px;font-weight:700;letter-spacing:6px;color:#ff1694">${code}</p>` +
+        `<p style="color:#64748b;font-size:13px">รหัสนี้ใช้ได้ครั้งเดียวและหมดอายุใน 10 นาที หากคุณไม่ได้แจ้งปัญหาสินค้า กรุณาเพิกเฉยอีเมลฉบับนี้</p>`,
     ),
   });
 }

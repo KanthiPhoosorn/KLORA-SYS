@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getBatch, computeBatch, updateBatch, addNotification, getSupplier, addBatchEvent, activePrintOf, getPackPhotos, setPackPhotos } from "@/lib/store";
+import { stampLater } from "@/lib/stamp";
+import { getBatch, computeBatch, updateBatch, addNotification, getSupplier, addBatchEvent, activePrintOf, getPackPhotos, setPackPhotos, pendingReceiptPhotoIds, attachReceiptPhotos } from "@/lib/store";
 import { parseRound, type RoundFields } from "@/lib/round-parse";
 import { flowerAgeDays } from "@/lib/carbon";
 import { queueRoundOthers } from "@/lib/custom-queue";
@@ -86,11 +87,17 @@ export async function PATCH(
     if (condition === "damaged" && !note) return NextResponse.json({ error: "กรุณาระบุความเสียหาย" }, { status: 400 });
     const trackingNo = String(body.trackingNo ?? "").trim().toUpperCase();
     if (trackingNo && !/^[A-Z0-9-]{6,40}$/.test(trackingNo)) return NextResponse.json({ error: "เลขพัสดุไม่ถูกต้อง" }, { status: 400 });
+    // รูปกล่องตอนรับของ: ids from POST /api/lot-photos stage=receipt; only this carrier's own unattached ones count.
+    // A damaged parcel needs at least one.
+    const photoIds = await pendingReceiptPhotoIds(batch, g.user.id, Array.isArray(body.photoIds) ? body.photoIds.map(String) : []);
+    if (condition === "damaged" && !photoIds.length) return NextResponse.json({ error: "กรุณาถ่ายรูปกล่องที่เสียหาย" }, { status: 400 });
     const at = new Date().toISOString();
     const patch: Partial<Batch> = { receivedAt: at, receivedBy: g.user.id, receivedCondition: condition, receivedNote: note || undefined };
     if (trackingNo) { patch.trackingNo = trackingNo; patch.trackingBy = "carrier"; }
     let updated = await updateBatch(id, patch);
-    await addBatchEvent({ batchId: id, actorId: g.user.id, actorName: g.user.username, action: "receive", detail: { condition, note: note || undefined, trackingNo: trackingNo || undefined, before: batch.trackingNo } });
+    await attachReceiptPhotos(id, photoIds);
+    if (photoIds.length) stampLater(id);
+    await addBatchEvent({ batchId: id, actorId: g.user.id, actorName: g.user.username, action: "receive", detail: { condition, note: note || undefined, trackingNo: trackingNo || undefined, before: batch.trackingNo, photoIds: photoIds.length ? photoIds : undefined } });
     if (batch.shipmentStatus === "cutting") updated = await moveShipment("in_transit");
     await notifyFarm(batch.supplierId, `ผู้ขนส่งรับของล็อต ${id} แล้ว`, condition === "ok" ? "สภาพสินค้าปกติ" : `สภาพสินค้า: เสียหาย · ${note}`, condition === "ok" ? "info" : "warning");
     return NextResponse.json(updated);
@@ -271,6 +278,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     const same = before.length === now && before.every((p) => (sent as unknown[]).includes(p.id));
     if (!same) changes.push({ field, label, from: `${before.length} รูป`, to: now === before.length ? `เปลี่ยนรูป (${now} รูป)` : `${now} รูป` });
   }
+  stampLater(batch.id); // photos added in this edit get the lot code band
   await addBatchEvent({ batchId: batch.id, actorId: g.user.id, actorName: g.user.username, action: "edit", detail: { changes } });
   await queueRoundOthers(sup ? withoutBound(sup, f) : f, { supplierId: batch.supplierId, userId: g.user.id, batchId: batch.id }).catch(() => undefined);
   const updated = await computeBatch(batch.id, { advanceShipment: false }).catch(() => null);

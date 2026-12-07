@@ -4,7 +4,8 @@
 // Convention: nullable columns come back from Drizzle as `null`; the domain types use
 // optional (`?`, i.e. `undefined`). `clean()` converts null -> undefined on every row read.
 
-import { eq, and, or, desc, sql, isNull, isNotNull, inArray, notInArray, like } from "drizzle-orm";
+import { similarFields } from "./similar";
+import { eq, ne, and, or, desc, sql, isNull, isNotNull, inArray, notInArray, like } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { db } from "./db";
 import { suppliers, batches, users, members, invites, notifications, prints, otp, farmMonthlyInputs, appSettings, packagingAssets, customEntries, batchEvents, carrierLinks, ratings, certFiles, media, packPhotos, logisticOrgs } from "./db/schema";
@@ -48,7 +49,7 @@ import { isWeightBased, unitsOf } from "./produce";
 import { isOverdue, daysSinceBangkok, todayBangkok } from "./evidence";
 import { thaiDateFull } from "./format";
 import { fuelEf, fertilizerEf, chemicalEf, weightedEf } from "./resource-types";
-import { isVerified, MAX_PACK_PHOTOS, type PackPhoto } from "./pack-photo";
+import { isVerified, MAX_PACK_PHOTOS, type PackPhoto, type PhotoStage } from "./pack-photo";
 
 // --- KYN-editable reference factors (app_settings "factors") ------------------
 export async function getFactors(): Promise<Factors> {
@@ -233,26 +234,63 @@ const trailingNum = (id: string): number => {
 // --- Suppliers ------------------------------------------------------------
 
 // --- Packing photos (12 Oct 2026) — confirm when a round was packed -----------------------------------
+const stageOf = (s: string): PhotoStage => (s === "harvest" || s === "label" || s === "receipt" ? s : "pack");
 type PackRowMeta = { id: string; batchId?: string | null; takenAt: string | null; takenSrc: string; uploadedAt: string; stage: string; srcHash?: string | null };
 const packMeta = (r: PackRowMeta, reused = false): PackPhoto => ({
   id: r.id, url: `/api/pack-photos/${r.id}`, takenAt: r.takenAt ?? undefined, takenSrc: r.takenSrc as PackPhoto["takenSrc"],
-  uploadedAt: r.uploadedAt, stage: r.stage === "harvest" ? "harvest" : "pack", reused,
+  uploadedAt: r.uploadedAt, stage: stageOf(r.stage), reused,
   // a photo that already backs another lot proves nothing about this one
   verified: isVerified(r.takenAt, r.uploadedAt) && !reused,
 });
 const metaCols = { id: packPhotos.id, batchId: packPhotos.batchId, takenAt: packPhotos.takenAt, takenSrc: packPhotos.takenSrc, uploadedAt: packPhotos.uploadedAt, stage: packPhotos.stage, srcHash: packPhotos.srcHash };
 /** Any saved photo already carries this file hash (a reused photo). */
 export async function isHashUsed(srcHash: string): Promise<boolean> {
-  const r = await db.select({ id: packPhotos.id }).from(packPhotos).where(and(eq(packPhotos.srcHash, srcHash), isNotNull(packPhotos.batchId))).limit(1);
+  // the reuse check is about the harvest / packing evidence; label and receipt photos never count
+  const r = await db.select({ id: packPhotos.id }).from(packPhotos).where(and(eq(packPhotos.srcHash, srcHash), isNotNull(packPhotos.batchId), inArray(packPhotos.stage, ["pack", "harvest"]))).limit(1);
   return r.length > 0;
 }
-export async function addPackPhoto(p: { supplierId: string; mime: string; size: number; data: string; takenAt?: string; takenSrc: PackPhoto["takenSrc"]; createdBy: string; stage?: "pack" | "harvest"; srcHash?: string | null }): Promise<PackPhoto> {
+export async function addPackPhoto(p: { supplierId: string; mime: string; size: number; data: string; takenAt?: string; takenSrc: PackPhoto["takenSrc"]; createdBy: string; stage?: PhotoStage; srcHash?: string | null; batchId?: string | null }): Promise<PackPhoto> {
   // photos picked for a round that was never saved are dropped after a day
   await db.delete(packPhotos).where(and(eq(packPhotos.supplierId, p.supplierId), isNull(packPhotos.batchId), sql`${packPhotos.uploadedAt} < ${new Date(Date.now() - 86400_000).toISOString()}`));
-  const row = { id: `PP-${randomBytes(6).toString("hex").toUpperCase()}`, ...p, stage: p.stage ?? "pack", srcHash: p.srcHash ?? null, takenAt: p.takenAt ?? null, uploadedAt: new Date().toISOString() };
-  const reused = row.srcHash ? await isHashUsed(row.srcHash) : false;
-  await db.insert(packPhotos).values(row);
+  const stage = p.stage ?? "pack";
+  const row = { id: `PP-${randomBytes(6).toString("hex").toUpperCase()}`, ...p, stage, batchId: p.batchId ?? null, srcHash: p.srcHash ?? null, takenAt: p.takenAt ?? null, uploadedAt: new Date().toISOString() };
+  const reused = row.srcHash && (stage === "pack" || stage === "harvest") ? await isHashUsed(row.srcHash) : false;
+  // similar-photo check (flag only, staff-only, best effort): the hash is of the photo as uploaded, before any stamp
+  const sim = await similarFields(Buffer.from(p.data, "base64"), row.batchId);
+  await db.insert(packPhotos).values({ ...row, ...sim });
   return packMeta(row, reused);
+}
+
+// --- Photos taken by someone other than the round's author (box with its label, carrier receipt) ---------------
+/** How many photos of this stage a lot has; for a receipt (not attached yet) the unattached ones this user took for this farm. */
+export async function countLotPhotos(stage: "label" | "receipt", lot: { id: string; supplierId: string }, userId: string): Promise<number> {
+  const where = stage === "label"
+    ? and(eq(packPhotos.stage, "label"), eq(packPhotos.batchId, lot.id))
+    : and(eq(packPhotos.stage, "receipt"), or(eq(packPhotos.batchId, lot.id), and(isNull(packPhotos.batchId), eq(packPhotos.supplierId, lot.supplierId), eq(packPhotos.createdBy, userId))));
+  return (await db.select({ id: packPhotos.id }).from(packPhotos).where(where)).length;
+}
+/** Receipt photos taken by this user, still unattached, for a lot's farm: only these may be linked on receive. */
+export async function pendingReceiptPhotoIds(lot: { supplierId: string }, userId: string, ids: string[]): Promise<string[]> {
+  const asked = [...new Set(ids)];
+  if (!asked.length) return [];
+  const rows = await db.select({ id: packPhotos.id }).from(packPhotos).where(and(inArray(packPhotos.id, asked), eq(packPhotos.stage, "receipt"), isNull(packPhotos.batchId), eq(packPhotos.supplierId, lot.supplierId), eq(packPhotos.createdBy, userId)));
+  const ok = new Set(rows.map((r) => r.id));
+  return asked.filter((id) => ok.has(id)).slice(0, MAX_PACK_PHOTOS);
+}
+export async function attachReceiptPhotos(batchId: string, ids: string[]): Promise<void> {
+  if (ids.length) await db.update(packPhotos).set({ batchId }).where(and(inArray(packPhotos.id, ids), eq(packPhotos.stage, "receipt"), isNull(packPhotos.batchId)));
+}
+/** Label photos of many lots (the farm's table, the carrier's list). */
+export async function getLabelPhotosFor(batchIds: string[]): Promise<Record<string, PackPhoto[]>> {
+  if (!batchIds.length) return {};
+  const rows = await db.select(metaCols).from(packPhotos).where(and(inArray(packPhotos.batchId, batchIds), eq(packPhotos.stage, "label"))).orderBy(packPhotos.uploadedAt);
+  const out: Record<string, PackPhoto[]> = {};
+  for (const r of rows) (out[r.batchId!] ??= []).push(packMeta(r));
+  return out;
+}
+/** Delete a photo the caller may remove: an unattached receipt photo they took, or a label photo (checked by the route). */
+export async function deleteLotPhoto(id: string): Promise<void> {
+  await db.delete(packPhotos).where(eq(packPhotos.id, id));
 }
 export async function getPackPhotoFile(id: string) {
   const [row] = await db.select().from(packPhotos).where(eq(packPhotos.id, id)).limit(1);
@@ -262,9 +300,9 @@ export async function getPackPhotoFile(id: string) {
  *  copy is flagged, so the farm that took the photo first keeps its badge. `withLots` (KYN only) adds which lots. */
 async function markReused(rows: PackRowMeta[], withLots: boolean): Promise<PackPhoto[]> {
   const hashes = [...new Set(rows.map((r) => r.srcHash).filter((h): h is string => !!h))];
-  const others = hashes.length ? await db.select({ id: packPhotos.id, hash: packPhotos.srcHash, batchId: packPhotos.batchId, uploadedAt: packPhotos.uploadedAt }).from(packPhotos).where(and(inArray(packPhotos.srcHash, hashes), isNotNull(packPhotos.batchId))) : [];
+  const others = hashes.length ? await db.select({ id: packPhotos.id, hash: packPhotos.srcHash, batchId: packPhotos.batchId, uploadedAt: packPhotos.uploadedAt }).from(packPhotos).where(and(inArray(packPhotos.srcHash, hashes), isNotNull(packPhotos.batchId), inArray(packPhotos.stage, ["pack", "harvest"]))) : [];
   return rows.map((r) => {
-    const lots = r.srcHash ? [...new Set(others.filter((o) => o.hash === r.srcHash && o.batchId !== r.batchId && (o.uploadedAt < r.uploadedAt || (o.uploadedAt === r.uploadedAt && o.id < r.id))).map((o) => o.batchId!))] : [];
+    const lots = r.srcHash && (r.stage === "pack" || r.stage === "harvest") ? [...new Set(others.filter((o) => o.hash === r.srcHash && o.batchId !== r.batchId && (o.uploadedAt < r.uploadedAt || (o.uploadedAt === r.uploadedAt && o.id < r.id))).map((o) => o.batchId!))] : [];
     const p = packMeta(r, lots.length > 0);
     if (withLots && lots.length) p.reusedIn = lots;
     return p;
@@ -299,7 +337,7 @@ export async function setPackPhotos(supplierId: string, batchId: string, ids: st
   return (await db.select({ id: packPhotos.id }).from(packPhotos).where(and(eq(packPhotos.batchId, batchId), eq(packPhotos.stage, stage)))).length;
 }
 export async function deletePendingPackPhoto(id: string, supplierId: string): Promise<boolean> {
-  const r = await db.delete(packPhotos).where(and(eq(packPhotos.id, id), eq(packPhotos.supplierId, supplierId), isNull(packPhotos.batchId))).returning({ id: packPhotos.id });
+  const r = await db.delete(packPhotos).where(and(eq(packPhotos.id, id), eq(packPhotos.supplierId, supplierId), isNull(packPhotos.batchId), inArray(packPhotos.stage, ["pack", "harvest"]))).returning({ id: packPhotos.id });
   return r.length > 0;
 }
 
@@ -366,7 +404,8 @@ export async function remindOverdueLots(s: Supplier): Promise<void> {
   const latest = todayBangkok(new Date(now.getTime() - 2 * 86400_000));
   const lots = await db.select().from(batches).where(and(eq(batches.supplierId, s.id), isNull(batches.cancelledAt), isNull(batches.receivedAt), sql`${batches.status} <> 'draft'`, sql`${batches.cutDate} <= ${latest}`));
   if (!lots.length) return;
-  const printed = new Set((await db.select({ id: prints.batchId }).from(prints).where(and(inArray(prints.batchId, lots.map((l) => l.id)), or(isNull(prints.cancelled), eq(prints.cancelled, false))))).map((r) => r.id));
+  // a print by the farm itself is not a handover (the box is still at the farm), so only carrier prints count as handled
+  const printed = new Set((await db.select({ id: prints.batchId }).from(prints).where(and(inArray(prints.batchId, lots.map((l) => l.id)), or(isNull(prints.cancelled), eq(prints.cancelled, false)), or(isNull(prints.printedRole), ne(prints.printedRole, "supplier"))))).map((r) => r.id));
   const due = lots.map((l) => clean<Batch>(l)).filter((b) => isOverdue(b, { printed: printed.has(b.id), now }));
   if (!due.length) return;
   const have = new Set((await db.select({ t: notifications.title }).from(notifications).where(eq(notifications.supplierId, s.id))).map((r) => r.t));
@@ -454,6 +493,13 @@ export async function getSuppliers(): Promise<Supplier[]> {
   return rows.map((r) => clean<Supplier>(r));
 }
 
+/** Farm names for a list of ids (one query, not every farm). */
+export async function getSuppliersByIds(ids: string[]): Promise<Supplier[]> {
+  if (!ids.length) return [];
+  const rows = await db.select().from(suppliers).where(inArray(suppliers.id, [...new Set(ids)]));
+  return rows.map((r) => clean<Supplier>(r));
+}
+
 export async function getSupplier(id: string): Promise<Supplier | null> {
   const r = await db.select().from(suppliers).where(or(eq(suppliers.id, id), eq(suppliers.code, id))).limit(1);
   return r[0] ? clean<Supplier>(r[0]) : null;
@@ -515,6 +561,13 @@ export async function getBatchEvents(batchId: string): Promise<BatchEvent[]> {
 export async function activePrintOf(batchId: string): Promise<PrintLog | null> {
   const r = await db.select().from(prints).where(and(eq(prints.batchId, batchId), or(isNull(prints.cancelled), eq(prints.cancelled, false)))).limit(1);
   return r[0] ? clean<PrintLog>(r[0]) : null;
+}
+
+/** Lots by id, cancelled ones included (one query). */
+export async function getBatchesByIds(ids: string[]): Promise<Batch[]> {
+  if (!ids.length) return [];
+  const rows = await db.select().from(batches).where(inArray(batches.id, [...new Set(ids)]));
+  return rows.map((r) => clean<Batch>(r));
 }
 
 /** By LOT code, or by the pre-rename BAT id (old QR stickers, old links). */
@@ -750,6 +803,12 @@ export async function getUsers(): Promise<User[]> {
   return rows.map((r) => clean<User>(r));
 }
 
+/** One user by id (a single-row read; getCurrentUser runs on every request). */
+export async function getUserById(id: string): Promise<User | null> {
+  const [r] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  return r ? clean<User>(r) : null;
+}
+
 // Match by username OR email, case-insensitive.
 export async function getUserByLogin(login: string): Promise<User | null> {
   const q = login.trim().toLowerCase();
@@ -780,27 +839,62 @@ export async function updateUser(
 
 // --- Notifications --------------------------------------------------------
 
+/** A farm's bell: its own rows, plus the old rows meant for every farm (no supplier, no audience). A row with an
+ *  audience ("org" for a carrier company, "kyn") is never shown to a farm, even though its supplier_id is empty. */
 export async function getNotifications(supplierId?: string): Promise<Notification[]> {
+  if (!supplierId) return []; // no farm, no farm bell (org and KYN rows have their own readers)
   const rows = await db
     .select()
     .from(notifications)
-    .where(supplierId ? or(isNull(notifications.supplierId), eq(notifications.supplierId, supplierId)) : undefined)
+    .where(or(eq(notifications.supplierId, supplierId), and(isNull(notifications.supplierId), isNull(notifications.audience))))
     .orderBy(desc(notifications.createdAt));
   return rows.map((r) => clean<Notification>(r));
 }
+/** A carrier company's bell (every account of the company sees it). */
+export async function getOrgNotifications(orgCode: string): Promise<Notification[]> {
+  const rows = await db.select().from(notifications).where(and(eq(notifications.audience, "org"), eq(notifications.orgCode, orgCode))).orderBy(desc(notifications.createdAt));
+  return rows.map((r) => clean<Notification>(r));
+}
+/** KYN's bell. */
+export async function getKynNotifications(): Promise<Notification[]> {
+  const rows = await db.select().from(notifications).where(eq(notifications.audience, "kyn")).orderBy(desc(notifications.createdAt));
+  return rows.map((r) => clean<Notification>(r));
+}
+
+/** A Postgres unique violation (drizzle wraps the driver error: the message is "Failed query", the cause has the text). */
+export const isUniqueViolation = (e: unknown) => /duplicate key|unique/i.test(String((e as Error)?.message ?? "") + String((e as { cause?: Error })?.cause?.message ?? ""));
 
 // Event-driven notifications (compute done, shipment status, invites, plan/status changes).
 export async function addNotification(input: Omit<Notification, "id" | "createdAt" | "read">): Promise<Notification> {
-  const ids = await db.select({ id: notifications.id }).from(notifications);
-  const maxN = ids.reduce((mx, r) => Math.max(mx, trailingNum(r.id)), 0);
-  const row = { ...input, id: nextNotificationId(maxN), createdAt: new Date().toISOString(), read: false };
-  const [inserted] = await db.insert(notifications).values(row).returning();
-  return clean<Notification>(inserted);
+  // ids are max+1, so two bells written at the same moment can pick the same id: on a unique violation, wait a random
+  // moment, read the max again and retry (up to 8 times)
+  for (let attempt = 0; ; attempt++) {
+    const ids = await db.select({ id: notifications.id }).from(notifications);
+    const maxN = ids.reduce((mx, r) => Math.max(mx, trailingNum(r.id)), 0);
+    const row = { ...input, id: nextNotificationId(maxN), createdAt: new Date().toISOString(), read: false };
+    try {
+      const [inserted] = await db.insert(notifications).values(row).returning();
+      return clean<Notification>(inserted);
+    } catch (e) {
+      if (attempt >= 7 || !isUniqueViolation(e)) throw e;
+      await new Promise((r) => setTimeout(r, 15 + Math.random() * 60 * (attempt + 1)));
+    }
+  }
 }
 
 export async function markNotificationsRead(supplierId: string): Promise<void> {
-  await db.update(notifications).set({ read: true }).where(eq(notifications.supplierId, supplierId));
+  await db.update(notifications).set({ read: true }).where(and(eq(notifications.supplierId, supplierId), isNull(notifications.audience)));
 }
+export async function markOrgNotificationsRead(orgCode: string): Promise<void> {
+  await db.update(notifications).set({ read: true }).where(and(eq(notifications.audience, "org"), eq(notifications.orgCode, orgCode)));
+}
+export async function markKynNotificationsRead(): Promise<void> {
+  await db.update(notifications).set({ read: true }).where(eq(notifications.audience, "kyn"));
+}
+/** A bell row for a carrier company. */
+export const addOrgNotification = (orgCode: string, n: { title: string; body: string; kind: Notification["kind"] }) => addNotification({ ...n, orgCode, audience: "org" });
+/** A bell row for KYN. */
+export const addKynNotification = (n: { title: string; body: string; kind: Notification["kind"] }) => addNotification({ ...n, audience: "kyn" });
 
 // Account self-deletion (PDPA). Removes the login + its team rows; the farm profile is
 // anonymised (contact details wiped, suspended) only when no other login remains, and batches

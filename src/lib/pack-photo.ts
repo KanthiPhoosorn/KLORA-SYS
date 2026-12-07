@@ -1,5 +1,7 @@
 // Photos taken while packing a round (12 Oct 2026) — shared by the form, the API, the QR page and KYN.
 
+export type PhotoStage = "pack" | "harvest" | "label" | "receipt";
+
 export interface PackPhoto {
   id: string;
   url: string; // /api/pack-photos/<id>
@@ -7,7 +9,7 @@ export interface PackPhoto {
   takenSrc: "exif" | "file" | "none";
   uploadedAt: string; // server time — the one that cannot be changed
   verified: boolean; // taken within VERIFY_HOURS of the upload, and not a file already used on another lot
-  stage: "pack" | "harvest"; // when it was taken: while packing, or at harvest
+  stage: PhotoStage; // when it was taken: while packing, at harvest, the box with its label (label), or when the carrier took the parcel (receipt)
   reused?: boolean; // the same file backs another lot
   reusedIn?: string[]; // those lots (KYN pages only, never public)
 }

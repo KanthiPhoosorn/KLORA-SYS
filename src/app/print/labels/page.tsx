@@ -21,9 +21,11 @@ function shortThai(iso: string) {
 // prints itself once every QR has loaded. ?ids=LOT-…,LOT-… (old BAT- ids still resolve).
 export default async function PrintLabelsPage({ searchParams }: { searchParams: Promise<{ ids?: string }> }) {
   const user = await getCurrentUser();
-  if (!user || (user.role !== "logistic" && user.role !== "kyn")) redirect("/logistic/login");
+  // a carrier / KYN, or a farm the carrier switched "สิทธิ์พิมพ์ QR ของสวน" on for (its own lots only)
+  const farm = user?.role === "supplier" && user.supplierId ? await getSupplier(user.supplierId) : null;
+  if (!user || (user.role !== "logistic" && user.role !== "kyn" && !(farm?.canPrint && farm.carrierOrg))) redirect(user?.role === "supplier" ? "/app" : "/logistic/login");
   if (user.role === "logistic" && (await logisticAccess(user)).state !== "active") redirect("/logistic");
-  const mine = await lotScope(user); // a carrier prints only its own branches' lots
+  const mine = farm ? (l: { supplierId?: string }) => l.supplierId === farm.id : await lotScope(user); // a carrier prints only its own branches' lots
   const h = await headers();
   const host = h.get("x-forwarded-host") || h.get("host") || "corta.tech";
   const origin = `${h.get("x-forwarded-proto") || (host.startsWith("localhost") ? "http" : "https")}://${host}`;
@@ -32,7 +34,7 @@ export default async function PrintLabelsPage({ searchParams }: { searchParams: 
   for (const id of ids) {
     const b = await getBatch(id);
     const s = b ? await getSupplier(b.supplierId) : null;
-    if (!b || !s || !mine(b)) continue;
+    if (!b || !s || !mine(b) || (farm && b.cancelledAt)) continue;
     const flower = categoryOf(b) === "flower";
     const type = b.productType || s.flowerType || "";
     const product = flower ? b.variety || type : [type, b.variety && b.variety !== type ? b.variety : ""].join("");

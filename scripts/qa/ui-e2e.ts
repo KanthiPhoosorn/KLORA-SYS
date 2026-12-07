@@ -320,7 +320,7 @@ window.qa = {
     const urlBefore = p.url();
     await act(`qa.menu(${JSON.stringify(lot)})`, 300);
     const wait = await ev<{ name: string; off: boolean; why: string }[]>(`qa.menuItems()`);
-    log("5.3 waiting: แก้ไข ✓ · ใส่เลขพัสดุ ✗ (ใส่ได้หลังพิมพ์ QR แล้ว) · ยกเลิก ✓ — in place", JSON.stringify(wait.map((x) => [x.name, x.off, x.why])) === JSON.stringify([["แก้ไขข้อมูล", false, ""], ["คัดลอกรายการ", false, ""], ["ใส่เลขพัสดุ", true, "ใส่ได้หลังพิมพ์ QR แล้ว"], ["ยกเลิกรายการ", false, ""]]) && p.url() === urlBefore, JSON.stringify(wait));
+    log("5.3 waiting: แก้ไข ✓ · ใส่เลขพัสดุ ✗ (ใส่ได้หลังพิมพ์ QR แล้ว) · ยกเลิก ✓ — in place", JSON.stringify(wait.map((x) => [x.name, x.off, x.why])) === JSON.stringify([["แก้ไขข้อมูล", false, ""], ["คัดลอกรายการ", false, ""], ["ใส่เลขพัสดุ", true, "ใส่ได้หลังพิมพ์ QR แล้ว"], ["ถ่ายรูปกล่องพร้อมฉลาก", true, "ถ่ายได้หลังพิมพ์ QR แล้ว"], ["ยกเลิกรายการ", false, ""]]) && p.url() === urlBefore, JSON.stringify(wait));
     await shot("menu-waiting", false);
 
     // edit (§5.4)
@@ -404,7 +404,7 @@ window.qa = {
     await p.goto(BASE + "/app/history", { waitUntil: "networkidle0" });
     await act(`qa.menu(${JSON.stringify(lot)})`, 300);
     const printed = await ev<{ name: string; off: boolean; why: string }[]>(`qa.menuItems()`);
-    log("5.3 printed: แก้ไข ✗ · ใส่เลขพัสดุ ✓ · ยกเลิก ✗ (ให้ผู้ขนส่งยกเลิกการพิมพ์ก่อน)", JSON.stringify(printed.map((x) => [x.name, x.off, x.why])) === JSON.stringify([["แก้ไขข้อมูล", true, "พิมพ์ QR แล้ว · แก้ไขไม่ได้"], ["คัดลอกรายการ", false, ""], ["ใส่เลขพัสดุ", false, ""], ["ยกเลิกรายการ", true, "พิมพ์ QR แล้ว · ให้ผู้ขนส่งยกเลิกการพิมพ์ก่อน"]]) && (await ev(`qa.text(qa.tr(${JSON.stringify(lot)})).includes("พิมพ์แล้ว")`)) === true, JSON.stringify(printed));
+    log("5.3 printed: แก้ไข ✗ · ใส่เลขพัสดุ ✓ · ยกเลิก ✗ (ให้ผู้ขนส่งยกเลิกการพิมพ์ก่อน)", JSON.stringify(printed.map((x) => [x.name, x.off, x.why])) === JSON.stringify([["แก้ไขข้อมูล", true, "พิมพ์ QR แล้ว · แก้ไขไม่ได้"], ["คัดลอกรายการ", false, ""], ["ใส่เลขพัสดุ", false, ""], ["ถ่ายรูปกล่องพร้อมฉลาก", false, ""], ["ยกเลิกรายการ", true, "พิมพ์ QR แล้ว · ให้ผู้ขนส่งยกเลิกการพิมพ์ก่อน"]]) && (await ev(`qa.text(qa.tr(${JSON.stringify(lot)})).includes("พิมพ์แล้ว")`)) === true, JSON.stringify(printed));
 
     // tracking number (§5.5)
     await act(`qa.click("ใส่เลขพัสดุ", document.querySelector('[role="menu"]'))`, 300);

@@ -1,0 +1,1 @@
+Geist-Regular.ttf: Geist by Vercel, SIL Open Font License 1.1 (https://github.com/vercel/geist-font), copied from node_modules/next/dist/compiled/@vercel/og. Used only for the ASCII lot line stamped under photos.

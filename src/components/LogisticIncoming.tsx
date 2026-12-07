@@ -2,8 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Search, Loader2, Ban, Pencil, ChevronLeft, ChevronRight } from "lucide-react";
+import { Search, Loader2, Ban, Pencil, Camera, ChevronLeft, ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui";
+import PackPhotos from "@/components/PackPhotos";
+import type { PackPhoto } from "@/lib/pack-photo";
 import Modal from "@/components/Modal";
 import CarrierLinkPanel from "@/components/CarrierLinkPanel";
 
@@ -20,6 +22,8 @@ export interface IncomingRow {
   printId: string | null;
   overdueDays?: number; // harvested but not handed over past its limit: days since harvest (Bangkok), only when overdue
   receivedAt?: string; // ISO: the carrier scanned the lot in
+  farmPrinted?: boolean; // the farm printed its own QR (the box has not been handed over yet)
+  labelPhotos?: PackPhoto[]; // รูปกล่องพร้อมฉลาก (private, never on the QR page)
 }
 
 const inputCls = "w-full rounded-[8px] border border-gray-300 bg-white px-[14px] py-[10px] text-[13px] text-slate-700 outline-none focus:border-blue-500";
@@ -35,6 +39,11 @@ export default function LogisticIncoming({ rows, org }: { rows: IncomingRow[]; o
   const [range, setRange] = useState("all");
   const [target, setTarget] = useState<IncomingRow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shotLot, setShotLot] = useState<IncomingRow | null>(null);
+  const [shots, setShots] = useState<PackPhoto[]>([]);
+  const [shotBusy, setShotBusy] = useState(false);
+
+  function closeShots() { setShotLot(null); router.refresh(); }
 
   const filtered = useMemo(() => {
     const now = Date.now();
@@ -135,13 +144,19 @@ export default function LogisticIncoming({ rows, org }: { rows: IncomingRow[]; o
                   <td className="px-5 py-4 text-slate-700">
                     {r.id}
                     {r.overdueDays !== undefined ? <span className="ml-2 inline-block rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-[#ee443f]">ค้าง {r.overdueDays} วัน</span> : null}
+                    {r.farmPrinted ? <span className="ml-2 inline-block rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">พิมพ์โดยสวน</span> : null}
                     {r.receivedAt ? <span className="ml-2 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">รับของแล้ว</span> : null}
                   </td>
                   <td className="px-5 py-4 text-slate-700" title={String(r.farmName)}><span className="cell-clip">{r.farmName}</span></td>
                   <td className="px-5 py-4 tabular text-slate-700">{r.ageDays}</td>
                   <td className="px-5 py-4 tabular text-slate-700">{qty(r.received, r.unit)}</td>
                   <td className="px-5 py-4 tabular text-slate-700">{qty(r.remaining, r.unit)}</td>
-                  <td className="px-5 py-4">
+                  <td className="whitespace-nowrap px-5 py-4">
+                    {r.printId ? (
+                      <button onClick={() => { setShots(r.labelPhotos ?? []); setShotLot(r); }} className="mr-1 inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] text-slate-500 hover:bg-slate-100 hover:text-blue-600" title="ถ่ายรูปกล่องพร้อมฉลาก" aria-label={`ถ่ายรูปกล่องพร้อมฉลาก ${r.id}`}>
+                        <Camera size={15} />{r.labelPhotos?.length ? r.labelPhotos.length : null}
+                      </button>
+                    ) : null}
                     <button onClick={() => setTarget(r)} className="inline-grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-blue-600" title="จัดการรายการ">
                       <Pencil size={15} />
                     </button>
@@ -152,6 +167,18 @@ export default function LogisticIncoming({ rows, org }: { rows: IncomingRow[]; o
           </table>
         </div>
       </Card>
+
+      <Modal open={!!shotLot} onClose={closeShots} title={`ถ่ายรูปกล่องพร้อมฉลาก · ${shotLot?.id ?? ""}`}>
+        {shotLot ? (
+          <div className="space-y-3">
+            <p className="text-[13px] text-slate-500">ถ่ายรูปกล่องที่ติดฉลาก QR แล้ว ก่อนส่งต่อ</p>
+            <PackPhotos stage="label" endpoint="/api/lot-photos" batchId={shotLot.id} farmName={shotLot.farmName} value={shots} onChange={setShots} onBusy={setShotBusy} />
+          </div>
+        ) : null}
+        <div className="mt-5 flex justify-end">
+          <button onClick={closeShots} disabled={shotBusy} className="h-[38px] rounded-[8px] bg-blue-600 px-8 text-[14px] font-medium text-white hover:bg-blue-700 disabled:opacity-60">เสร็จสิ้น</button>
+        </div>
+      </Modal>
 
       <Modal open={!!target} onClose={() => setTarget(null)} title="ยกเลิกรายการนี้หรือไม่">
         <p className="text-[13px] text-slate-500">
