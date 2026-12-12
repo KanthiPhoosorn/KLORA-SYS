@@ -4,7 +4,7 @@
 //   Google Maps link becomes a pin; a short link says to use the map; the map opens at the typed ตำบล; the pin
 //   stays in the middle while a finger drags the map; pinch and the zoom buttons change the zoom; zoomed too far
 //   out → "ใช้ตำแหน่งนี้" waits; "ใช้ตำแหน่งปัจจุบัน" with permission fills the pin and names the ตำบล.
-//   a QA farm's lot form on a computer — a click on a date opens the calendar (showPicker), วันนี้ / เมื่อวาน set it
+//   a QA farm's lot form on a computer — a click on a date opens our Thai calendar (popup; a sheet on a phone), วันนี้ / เมื่อวาน set it
 //   in one click, the recipient pin field; farm settings show the farm's pin on a small map.
 // Nothing is submitted except the QA farm's own sign-up through the API, removed at the end.
 //   npx tsx --env-file=.env.local --tsconfig tsconfig.json scripts/qa/location-date-ui.ts   (dev server on :3123)
@@ -72,6 +72,7 @@ async function toFarmStep(p: Page) {
 }
 const bangkokDay = (days = 0) => new Date(Date.now() + days * 86_400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
 const TH_SHORT = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+const isoShiftMonth = (iso: string, n: number) => { const [y, m] = iso.split("-").map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); return t.toISOString().slice(0, 10); };
 const thaiLong = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); return `${d} ${TH_SHORT[m - 1]} ${y + 543}`; };
 
 (async () => {
@@ -159,26 +160,61 @@ const thaiLong = (iso: string) => { const [y, m, d] = iso.split("-").map(Number)
     const c3 = await b.createBrowserContext();
     await c3.setCookie({ name: "klora_session", value: cookie, domain: "localhost", path: "/" });
     const d = await c3.newPage(); await d.setViewport({ width: 1280, height: 900 }); watch(d);
-    await d.evaluateOnNewDocument(`HTMLInputElement.prototype.showPicker = function () { window.__picker = (window.__picker || []).concat(this.type); };`);
     await d.goto(`${BASE}/app/new`, { waitUntil: "networkidle0" });
-    const cutBox = (await d.evaluate(`(() => {
+    /** the middle of the date field under a label (the button that opens the calendar) */
+    const dateAt = (pg: Page) => pg.evaluate(`(() => {
       const l = Array.from(document.querySelectorAll("label")).find((x) => /^วันที่(ตัด|เก็บ)/.test(x.textContent.trim()));
-      const i = l && l.parentElement.querySelector('input[type="date"]'); if (!i) return null; i.scrollIntoView({ block: "center", behavior: "instant" });
+      const i = l && l.parentElement.querySelector('button[aria-haspopup="dialog"]'); if (!i) return null; i.scrollIntoView({ block: "center", behavior: "instant" });
       const r = i.getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 };
-    })()`)) as { x: number; y: number } | null;
+    })()`) as Promise<{ x: number; y: number } | null>;
+    const calText = (pg: Page) => pg.evaluate(`(document.querySelector("[data-thai-calendar]") || {}).innerText || ""`) as Promise<string>;
+    const dayAt = (pg: Page, iso: string) => pg.evaluate(`(() => { const e = document.querySelector('[data-thai-calendar] [data-day="${iso}"]'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, off: e.getAttribute("aria-disabled") === "true" }; })()`) as Promise<{ x: number; y: number; off: boolean } | null>;
+    const TH_FULL = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+    const title = (iso: string) => { const [y, m] = iso.split("-").map(Number); return `${TH_FULL[m - 1]} ${y + 543}`; };
+    const cutBox = await dateAt(d);
     if (!cutBox) throw new Error("no cut-date field");
     await d.mouse.click(cutBox.x, cutBox.y);
-    await sleep(200);
-    log("a mouse click on a date opens the calendar (showPicker)", ((await d.evaluate("window.__picker || []")) as string[]).includes("date"));
-    await d.keyboard.type("1234");
-    log("typing digits into the date does nothing odd", ((await d.evaluate(`(() => { const l = Array.from(document.querySelectorAll("label")).find((x) => /^วันที่(ตัด|เก็บ)/.test(x.textContent.trim())); return l.parentElement.querySelector('input[type="date"]').value; })()`)) as string) === "");
+    await sleep(300);
+    const cal0 = await calText(d);
+    log("a click on the date opens our Thai calendar (this month, พ.ศ., Thai weekdays)", cal0.includes(title(bangkokDay())) && /อา\s+จ\s+อ\s+พ\s+พฤ\s+ศ\s+ส/.test(cal0), cal0.split("\n").slice(0, 2).join(" "));
+    const tmr = await dayAt(d, bangkokDay(1));
+    log("cut date: tomorrow can't be picked", !tmr || tmr.off);
     const yday = bangkokDay(-1);
-    await tap(d, "เมื่อวาน", "body", true);
-    log("เมื่อวาน sets the date in one click, shown in Thai", (await text(d)).includes(thaiLong(yday)), thaiLong(yday));
+    const yd = (await dayAt(d, yday))!;
+    await d.mouse.click(yd.x, yd.y);
+    await sleep(300);
+    log("picking a day fills the field in Thai and closes the calendar", (await text(d)).includes(thaiLong(yday)) && !(await d.$("[data-thai-calendar]")), thaiLong(yday));
     await d.mouse.click(cutBox.x, cutBox.y);
+    await sleep(300);
+    await d.click('[data-thai-calendar] button[aria-label="เดือนก่อนหน้า"]');
+    await sleep(200);
+    log("‹ shows the month before", (await calText(d)).includes(title(isoShiftMonth(yday, -1))), (await calText(d)).split("\n")[0]);
+    await d.evaluate(`Array.from(document.querySelectorAll("[data-thai-calendar] button")).find((b) => /[0-9]{4}/.test(b.innerText) && !b.dataset.day).click()`);
+    await sleep(200);
+    const yearsView = await calText(d);
+    await d.evaluate(`Array.from(document.querySelectorAll("[data-thai-calendar] button")).find((b) => b.innerText.trim() === "มกราคม").click()`);
+    await sleep(200);
+    log("the title opens months + พ.ศ. year; a month jumps there", yearsView.includes("พ.ศ.") && yearsView.includes("กรกฎาคม") && (await calText(d)).includes("มกราคม"), (await calText(d)).split("\n")[0]);
+    await d.keyboard.press("Escape");
+    await sleep(200);
+    log("Esc closes it and the keyboard is back on the field", !(await d.$("[data-thai-calendar]")) && ((await d.evaluate(`document.activeElement && document.activeElement.getAttribute("aria-haspopup")`)) === "dialog"));
     await d.keyboard.press("Backspace");
     await sleep(200);
-    log("Backspace clears a date", !(await text(d)).includes(thaiLong(yday)));
+    log("Backspace on the field clears the date", !(await text(d)).includes(thaiLong(yday)));
+
+    // a phone: the calendar comes up from the bottom; real finger taps
+    const ph = await c3.newPage(); await ph.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true }); watch(ph);
+    await ph.goto(`${BASE}/app/new`, { waitUntil: "networkidle0" });
+    const pb = (await dateAt(ph))!;
+    await ph.touchscreen.tap(pb.x, pb.y);
+    await sleep(400);
+    const sheetBox = (await ph.evaluate(`(() => { const r = document.querySelector("[data-thai-calendar]").getBoundingClientRect(); return { w: r.width, bottom: r.bottom, h: innerHeight }; })()`)) as { w: number; bottom: number; h: number };
+    const pd = (await dayAt(ph, yday))!;
+    await ph.touchscreen.tap(pd.x, pd.y);
+    await sleep(400);
+    log("phone: a sheet from the bottom, a finger tap on a day fills the field", sheetBox.w >= 389 && Math.abs(sheetBox.bottom - sheetBox.h) <= 1 && (await text(ph)).includes(thaiLong(yday)) && !(await ph.$("[data-thai-calendar]")), JSON.stringify(sheetBox));
+    log("phone: no sideways scroll", ((await ph.evaluate("document.documentElement.scrollWidth - innerWidth")) as number) <= 1);
+    await ph.close();
     await tap(d, "เมื่อวาน", "body", true);
     const chips = (await d.evaluate(`Array.from(document.querySelectorAll("button")).map((b) => b.innerText.trim()).filter((t) => ["วันนี้", "เมื่อวาน", "พรุ่งนี้"].includes(t))`)) as string[];
     log("quick days: cut date วันนี้ + เมื่อวาน, ship date วันนี้ + พรุ่งนี้", chips.filter((c) => c === "วันนี้").length === 2 && chips.includes("เมื่อวาน") && chips.includes("พรุ่งนี้"), chips.join(","));
