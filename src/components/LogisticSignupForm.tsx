@@ -211,7 +211,7 @@ export default function LogisticSignupForm({ mode, company: lockedCompany, token
             clearErr={clearErr}
             addressLabel={branch ? "ที่อยู่สาขา" : "ที่อยู่สำนักงานใหญ่"}
             gpsPlaceholder={branch ? "เช่น 19.9105, 99.8406" : "เช่น 13.7367, 100.5602"}
-            gpsHint={branch ? "ใช้สำหรับคำนวณระยะทางการขนส่งของสาขา · กรอกละติจูดและลองจิจูด หรือกดปุ่มเพื่อเลือกตำแหน่งจากแผนที่" : "กรอกละติจูดและลองจิจูด หรือกดปุ่มเพื่อเลือกตำแหน่งจากแผนที่"}
+            gpsHint={branch ? "ใช้สำหรับคำนวณระยะทางการขนส่งของสาขา" : "ใช้สำหรับคำนวณระยะทางการขนส่ง"}
             inputCls={inputCls}
             labelCls={labelCls}
             req={req}

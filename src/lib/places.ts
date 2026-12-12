@@ -31,3 +31,26 @@ export function placeOf(province?: string, district?: string, subdistrict?: stri
   if (!province || !district || !subdistrict) return null;
   return subdistrictsOf(province, district).find((s) => s.name === subdistrict) ?? null;
 }
+
+/** The ตำบล whose centre is closest to a point, to tell people in words where their pin is
+ *  ("ใกล้ ต.ท่าสุด อ.เมืองเชียงราย จ.เชียงราย"). Centres only, so it is "near", not "inside". */
+export function nearestPlace(lat: number, lng: number): { label: string; km: number } | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const k = Math.cos((lat * Math.PI) / 180);
+  let best = -1, bestD = Infinity;
+  for (let i = 0; i < SUB.length; i++) {
+    const la = SUB[i][3], ln = SUB[i][4];
+    if (la == null || ln == null) continue;
+    const dy = la - lat, dx = (ln - lng) * k;
+    const d = dy * dy + dx * dx;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best < 0) return null;
+  const km = Math.sqrt(bestD) * 111.32;
+  if (km > 30) return null; // the sea or another country: no Thai ตำบล nearby
+  const [sub, di] = SUB[best];
+  const [dist, pi] = DIST[di];
+  const prov = PROV[pi];
+  const bkk = prov === "กรุงเทพมหานคร";
+  return { label: `${bkk ? "แขวง" : "ต."}${sub} ${bkk ? "เขต" : "อ."}${dist} ${bkk ? "" : "จ."}${prov}`.replace(/\s+/g, " ").trim(), km: Math.round(km * 10) / 10 };
+}

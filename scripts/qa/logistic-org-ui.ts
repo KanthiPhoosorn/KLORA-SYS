@@ -49,12 +49,14 @@ const selectWhenReady = async (p: Page, name: string, value: string) => {
     await selectWhenReady(p, "district", "เมืองเชียงราย");
     await selectWhenReady(p, "subdistrict", "รอบเวียง");
     log("ตำบล → รหัสไปรษณีย์ shown by the system", (await p.$eval('input[name="postcode"]', (e) => (e as HTMLInputElement).value)) === "57000");
-    await p.click('button[aria-label="เลือกตำแหน่งจากแผนที่"]');
-    await p.waitForSelector('[role="dialog"][aria-label="เลือกตำแหน่งจากแผนที่"]', { timeout: 8000 });
+    await clickText(p, "ปักหมุดบนแผนที่");
+    await p.waitForSelector('[role="dialog"][aria-label="ปักหมุดที่ตั้ง"]', { timeout: 8000 });
     const tiles = await p.waitForFunction(`Array.from(document.querySelectorAll('[role="dialog"] img')).filter((i) => i.src.includes("tile.openstreetmap.org") && i.complete && i.naturalWidth > 0).length >= 2`, { timeout: 20000 }).then(() => true, () => false);
     log("map picker opens on the chosen ตำบล with map tiles", tiles);
-    const box = (await (await p.$('[role="dialog"] .cursor-crosshair'))!.boundingBox())!;
+    // the pin stays in the middle: drag the map (a click brings that spot to the middle)
+    const box = (await (await p.$('[role="dialog"] [data-map]'))!.boundingBox())!;
     await p.mouse.click(box.x + box.width / 2 + 40, box.y + box.height / 2 - 30);
+    await sleep(300);
     await clickText(p, "ใช้ตำแหน่งนี้", '[role="dialog"]');
     const gps = await p.$eval('input[name="gps"]', (e) => (e as HTMLInputElement).value);
     const [la, ln] = gps.split(",").map(Number);
@@ -198,16 +200,16 @@ const selectWhenReady = async (p: Page, name: string, value: string) => {
     await selectWhenReady(m, "district", "แม่สาย");
     await selectWhenReady(m, "subdistrict", "เวียงพางคำ");
     log("phone: ตำบล → รหัสไปรษณีย์ from the sheet", (await m.$eval('input[name="postcode"]', (e) => (e as HTMLInputElement).value)) === "57130");
-    const pick = (await m.$('button[aria-label="เลือกตำแหน่งจากแผนที่"]'))!;
+    const pick = (await m.evaluateHandle(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("ปักหมุดบนแผนที่"))`)).asElement() as import("puppeteer-core").ElementHandle<Element>;
     await pick.scrollIntoView(); // a finger scrolls to it first
     await sleep(300);
     const pb = (await pick.boundingBox())!;
-    const onTop = await m.evaluate(`(() => { const e = document.querySelector('button[aria-label="เลือกตำแหน่งจากแผนที่"]'); const r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && e.contains(h); })()`);
+    const onTop = await m.evaluate(`(() => { const e = Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("ปักหมุดบนแผนที่")); const r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!h && e.contains(h); })()`);
     log("phone: the map button is reachable (nothing on top of it)", onTop === true);
     await m.touchscreen.tap(pb.x + pb.width / 2, pb.y + pb.height / 2);
-    await m.waitForSelector('[role="dialog"][aria-label="เลือกตำแหน่งจากแผนที่"]', { timeout: 8000 });
+    await m.waitForSelector('[role="dialog"][aria-label="ปักหมุดที่ตั้ง"]', { timeout: 8000 });
     const mTiles = await m.waitForFunction(`Array.from(document.querySelectorAll('[role="dialog"] img')).filter((i) => i.src.includes("tile.openstreetmap.org") && i.complete && i.naturalWidth > 0).length >= 2`, { timeout: 20000 }).then(() => true, () => false);
-    const mb = (await (await m.$('[role="dialog"] .cursor-crosshair'))!.boundingBox())!;
+    const mb = (await (await m.$('[role="dialog"] [data-map]'))!.boundingBox())!;
     await m.touchscreen.tap(mb.x + mb.width / 2 + 30, mb.y + mb.height / 2 + 20);
     await sleep(300);
     const use = (await m.evaluateHandle(`Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.innerText.includes("ใช้ตำแหน่งนี้"))`)).asElement() as import("puppeteer-core").ElementHandle<Element>;

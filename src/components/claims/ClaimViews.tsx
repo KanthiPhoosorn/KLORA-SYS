@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ChevronLeft, FileDown } from "lucide-react";
+import { DateFieldInput } from "@/components/DateField";
 import type { ClaimRow } from "@/lib/claims";
 import type { Batch } from "@/lib/types";
 import type { CaseView } from "@/lib/claim-case";
@@ -37,8 +38,8 @@ export function ClaimListView({ base, rows, status, from, to, showFarm }: { base
             {(Object.keys(CLAIM_STATUS_TH) as ClaimStatus[]).map((s) => <option key={s} value={s}>{CLAIM_STATUS_TH[s]}</option>)}
           </select>
         </label>
-        <label className="text-[12px] text-slate-500">ตั้งแต่วันที่<input type="date" name="from" defaultValue={from} className={`${field} mt-1 block`} /></label>
-        <label className="text-[12px] text-slate-500">ถึงวันที่<input type="date" name="to" defaultValue={to} className={`${field} mt-1 block`} /></label>
+        <div className="text-[12px] text-slate-500">ตั้งแต่วันที่<span className="mt-1 block w-[170px]"><DateFieldInput name="from" defaultValue={from} className={`${field} w-full leading-10`} /></span></div>
+        <div className="text-[12px] text-slate-500">ถึงวันที่<span className="mt-1 block w-[170px]"><DateFieldInput name="to" defaultValue={to} className={`${field} w-full leading-10`} /></span></div>
         <button type="submit" className="h-10 rounded-[10px] bg-slate-800 px-4 text-[14px] font-semibold text-white">กรอง</button>
       </form>
       {shown.length ? (

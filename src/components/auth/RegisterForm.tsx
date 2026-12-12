@@ -4,7 +4,9 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useCooldown, retryAfterOf } from "@/lib/use-cooldown";
-import { Eye, EyeOff, Loader2, MapPin, Check } from "lucide-react";
+import { Eye, EyeOff, Loader2, Check } from "lucide-react";
+import LocationField from "@/components/LocationField";
+import { parseLatLng } from "@/lib/latlng";
 import ProduceGroupsEditor, { CertificationsEditor, emptyGroup, emptyCert, certErrors, certPayload, type CertDraft, type ProduceGroup } from "@/components/ProduceGroupsEditor";
 import type { Certification } from "@/lib/types";
 import ResourceUsageFields, { emptyResourceState, resourcePayload, yieldTargets, type ResourceState } from "@/components/ResourceUsageFields";
@@ -82,11 +84,6 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
 
   const pwMatch = f.password.length > 0 && f.password === f.confirmPassword;
 
-  function useLocation() {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((p) =>
-      setF((s) => ({ ...s, gps: `${p.coords.latitude.toFixed(4)}, ${p.coords.longitude.toFixed(4)}` })));
-  }
   function next() {
     setError(null);
     const e: Partial<Record<keyof typeof f, string>> = {};
@@ -108,7 +105,8 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
       if (!f.contactName.trim()) e.contactName = "กรุณากรอกชื่อผู้ติดต่อ";
       if (!f.phone.trim()) e.phone = "กรุณากรอกเบอร์โทร";
       if (!f.address.trim()) e.address = "กรุณากรอกที่อยู่";
-      if (!f.gps.trim()) e.gps = "กรุณาระบุพิกัด GPS";
+      if (!f.gps.trim()) e.gps = "กรุณาปักหมุดที่ตั้งแหล่งผลิต";
+      else if (!parseLatLng(f.gps)) e.gps = "พิกัดไม่ถูกต้อง กดปักหมุดบนแผนที่แทนได้";
       if (cleanGroups.length === 0) e.flowerType = "กรุณาเลือกผลผลิตที่ปลูกอย่างน้อย 1 ชนิด";
     }
     const ce = step === 1 && !skipCerts ? certErrors(certs) : {};
@@ -218,12 +216,20 @@ export default function RegisterForm({ via, viaLabel, linkToken, linkClosed }: {
                 <input value={f.address} onChange={set("address")} placeholder="123 ต.ท่าสุด อ.เมือง จ.เชียงราย" className={ic("address")} />
               </Field>
             </div>
-            <Field label={<>พิกัด GPS{req}</>} error={errs.gps}>
-              <div className="flex gap-2">
-                <input value={f.gps} onChange={set("gps")} placeholder="12.2222, 13.3333" className={ic("gps")} />
-                <button type="button" onClick={useLocation} className="inline-flex shrink-0 items-center gap-1.5 rounded-[5px] border border-gray-300 px-3 text-[12px] text-slate-600 hover:bg-gray-100"><MapPin size={15} /> เลือกจากแผนที่</button>
-              </div>
-            </Field>
+            {/* not a <label>: a click on the map preview must not press the first button inside */}
+            <div className="space-y-[5px]">
+              <span className={labelCls}>ที่ตั้งแหล่งผลิต (พิกัด GPS){req}</span>
+              <LocationField
+                value={f.gps}
+                onChange={(v) => { setF((s) => ({ ...s, gps: v })); if (errs.gps) setErrs((e) => ({ ...e, gps: undefined })); }}
+                required
+                invalid={!!errs.gps}
+                inputClassName={ic("gps")}
+                hintAddress={f.address}
+                pickerTitle="ปักหมุดที่ตั้งแหล่งผลิต"
+              />
+              {errs.gps ? <span className="mt-1 block text-[11px] text-[#ee443f]">{errs.gps}</span> : null}
+            </div>
             <Field label={<>รายละเอียดเพิ่มเติม{req}</>}>
               <textarea value={f.details} onChange={set("details")} rows={2} placeholder="จุดเด่น : ผลผลิตดี ดอกสวยงาม" className={inputCls} />
             </Field>

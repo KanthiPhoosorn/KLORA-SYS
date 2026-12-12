@@ -11,6 +11,8 @@ import { CertificationsEditor, certErrors, certPayload, type CertDraft } from "@
 import ResourceUsageFields, { resourcePayload, resourceStateFrom, yieldTargets, yieldKey, type ResourceState } from "@/components/ResourceUsageFields";
 import { farmResourceLines } from "@/lib/resource-types";
 import { isDashValue } from "@/lib/format";
+import LocationField from "@/components/LocationField";
+import { parseLatLng } from "@/lib/latlng";
 
 const CAT_ICON: Record<ProductCategory, string> = { flower: "🌸", fruit: "🍊", vegetable: "🥬" };
 
@@ -222,6 +224,7 @@ export default function FarmSettingsForm({ supplier }: { supplier: Supplier }) {
   const [certs, setCerts] = useState<CertDraft[]>(supplier.certifications ?? []);
   const [certErrs, setCertErrs] = useState<Record<number, string>>({});
   // photos for the public QR page: the farm photo + one photo per product type (uploaded straight away)
+  const [gpsErr, setGpsErr] = useState("");
   const [farmPhoto, setFarmPhoto] = useState(supplier.photoUrl);
   const [productPhotos, setProductPhotos] = useState<Record<string, string>>(supplier.productPhotos ?? {});
   const [photoBusy, setPhotoBusy] = useState<string | null>(null);
@@ -287,8 +290,11 @@ export default function FarmSettingsForm({ supplier }: { supplier: Supplier }) {
     e.preventDefault();
     const ce = certErrors(certs);
     setCertErrs(ce);
-    if (Object.keys(ce).length) return;
-    const [la, ln] = p.gps.split(",").map((x) => x.trim());
+    const gpsBad = !p.gps.trim() ? "กรุณาปักหมุดที่ตั้งฟาร์ม" : !parseLatLng(p.gps) ? "พิกัดไม่ถูกต้อง กดปักหมุดบนแผนที่แทนได้" : "";
+    setGpsErr(gpsBad);
+    if (Object.keys(ce).length || gpsBad) return;
+    const pin = parseLatLng(p.gps)!;
+    const [la, ln] = [String(pin.lat), String(pin.lng)];
     // contact: สร้างจากเบอร์โทร + Line ID เดิม (ฟอร์มนี้ไม่ได้โชว์ Line ID) — ไม่ส่งถ้าว่างเพื่อไม่ล้างของเดิม
     const contactParts = [p.phone && `โทร ${p.phone}`, supplier.lineId && `LINE ${supplier.lineId}`].filter(Boolean);
     const cleanFts = fts
@@ -307,10 +313,6 @@ export default function FarmSettingsForm({ supplier }: { supplier: Supplier }) {
     });
   }
 
-  function openMap() {
-    const q = p.gps.trim() || p.address.trim() || "ประเทศไทย";
-    window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`, "_blank", "noopener");
-  }
 
   return (
     <div className="space-y-6">
@@ -381,13 +383,18 @@ export default function FarmSettingsForm({ supplier }: { supplier: Supplier }) {
             </div>
             <div><label className={labelCls}>ที่อยู่ฟาร์ม</label><input value={p.address} onChange={sp("address")} className={inputCls} /></div>
             <div>
-              <label className={labelCls}>พิกัด GPS <span className="text-brand-pink">*</span></label>
-              <div className="flex gap-2">
-                <input value={p.gps} onChange={sp("gps")} placeholder="18.7883, 98.9853" className={`${inputCls} flex-1`} />
-                <button type="button" onClick={openMap} className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border border-slate-300 px-4 text-[13px] font-medium text-slate-600 hover:bg-slate-50">
-                  <MapPin size={14} className="text-brand-pink" /> เลือกจากแผนที่
-                </button>
-              </div>
+              <span className={labelCls}>ที่ตั้งฟาร์ม (พิกัด GPS) <span className="text-brand-pink">*</span></span>
+              <LocationField
+                value={p.gps}
+                onChange={(v) => { setP((x) => ({ ...x, gps: v })); setGpsErr(""); }}
+                required
+                invalid={!!gpsErr}
+                inputClassName={inputCls}
+                hintAddress={p.address}
+                shortLinks="resolve"
+                pickerTitle="ปักหมุดที่ตั้งฟาร์ม"
+              />
+              {gpsErr ? <p className="mt-1 text-[12px] text-[#ee443f]">{gpsErr}</p> : null}
             </div>
             <div>
               <label className={labelCls}>รายละเอียดเพิ่มเติม (จุดเด่นแหล่งผลิต) <span className="text-brand-pink">*</span></label>

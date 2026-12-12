@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, MapPin, CheckCircle2, Package, Plane } from "lucide-react";
+import { Loader2, CheckCircle2, Package, Plane } from "lucide-react";
+import LocationField from "@/components/LocationField";
 import Modal from "@/components/Modal";
 import DateField, { formatThaiDate } from "@/components/DateField";
 import SearchSelect from "@/components/SearchSelect";
@@ -168,10 +169,6 @@ export default function LogisticExportForm({
     const prov = provinceFromAddress(v);
     const hit = prov ? DESTINATIONS.find((d) => d.province === prov || d.name === prov) : undefined;
     if (hit && hit.name !== destination) { onDestProvince(hit.name); autoDest.current = true; }
-  }
-  function useDestLocation() {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => onDestGps(`${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`));
   }
   const vehicleKey = VEHICLES.find((v) => v.vehicle === vehicle)?.vehicleKey ?? "";
 
@@ -435,19 +432,17 @@ export default function LogisticExportForm({
         {shipType === "domestic" ? (
           <>
             <div className="grid gap-4 sm:grid-cols-3">
-              <div><label className={labelCls}>วันที่จัดส่ง{req}</label><DateField value={shipDate} onChange={(v) => { setShipDate(v); setErrs((x) => ({ ...x, shipDate: "" })); }} className={inputCls} invalid={!!errs.shipDate} min={selectedBatch?.cutDate} /><Err msg={errs.shipDate} /></div>
+              <div><label className={labelCls}>วันที่จัดส่ง{req}</label><DateField value={shipDate} onChange={(v) => { setShipDate(v); setErrs((x) => ({ ...x, shipDate: "" })); }} className={inputCls} invalid={!!errs.shipDate} min={selectedBatch?.cutDate} quick={["today", "tomorrow"]} /><Err msg={errs.shipDate} /></div>
               <div>
                 <label className={labelCls}>จังหวัดปลายทาง{req}</label>
                 <SelectOther value={destination} onChange={onDestProvince} options={DESTINATIONS.map((d) => ({ value: d.name, label: d.name }))} placeholder="เลือกจังหวัดปลายทาง" otherPlaceholder="ระบุจังหวัด / ปลายทาง" className={inputCls} invalid={!!errs.destination} />
                 <Err msg={errs.destination} />
               </div>
               <div>
-                <label className={labelCls}>พิกัดปลายทาง</label>
-                <div className="flex gap-2">
-                  <input value={destGps} onChange={(e) => onDestGps(e.target.value)} placeholder="13.7367, 100.5602" className={`${inputCls} min-w-0 flex-1 ${errs.destGps ? "border-[#ee443f]" : ""}`} />
-                  <button type="button" onClick={useDestLocation} title="ใช้ตำแหน่งปัจจุบัน" className="grid size-[42px] shrink-0 place-items-center rounded-[8px] border border-gray-300 text-slate-500 hover:bg-gray-50"><MapPin size={16} /></button>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-400">ไม่บังคับ · ใส่พิกัดผู้รับได้ระยะทางแม่นที่สุด · วางพิกัดหรือลิงก์แชร์จาก Google Maps ได้</p>
+                <span className={labelCls}>พิกัดปลายทาง <span className="font-normal text-slate-400">(ไม่บังคับ)</span></span>
+                <LocationField value={destGps} onChange={onDestGps} invalid={!!errs.destGps} inputClassName={`${inputCls} ${errs.destGps ? "border-[#ee443f]" : ""}`}
+                  here="second" autoLocate={false} shortLinks="parent" hintAddress={`${destAddress} ${destination}`} pickerTitle="ปักหมุดที่อยู่ผู้รับ" placeholder="เช่น 13.73670, 100.56020" />
+                <p className="mt-1 text-[11px] text-slate-400">ปักหมุดบ้านผู้รับ ระยะทางจะแม่นที่สุด</p>
                 <Err msg={errs.destGps} />
               </div>
               <div className="sm:col-span-2">
@@ -484,7 +479,7 @@ export default function LogisticExportForm({
           </>
         ) : (
           <div className="grid gap-4 sm:grid-cols-3">
-            <div><label className={labelCls}>วันที่จัดส่ง{req}</label><DateField value={shipDate} onChange={(v) => { setShipDate(v); setErrs((x) => ({ ...x, shipDate: "" })); }} className={inputCls} invalid={!!errs.shipDate} min={selectedBatch?.cutDate} /><Err msg={errs.shipDate} /></div>
+            <div><label className={labelCls}>วันที่จัดส่ง{req}</label><DateField value={shipDate} onChange={(v) => { setShipDate(v); setErrs((x) => ({ ...x, shipDate: "" })); }} className={inputCls} invalid={!!errs.shipDate} min={selectedBatch?.cutDate} quick={["today", "tomorrow"]} /><Err msg={errs.shipDate} /></div>
             <div><label className={labelCls}>ประเทศ / เมืองปลายทาง</label><input value={destCountry} onChange={(e) => setDestCountry(e.target.value)} placeholder="เช่น ญี่ปุ่น (โตเกียว)" className={inputCls} /></div>
             <div><label className={labelCls}>น้ำหนักรวมหลังแพ็ก (กก.){req}</label><input type="number" min="0" step="any" value={weightKg} onChange={(e) => { setWeightKg(e.target.value); setErrs((x) => ({ ...x, weightKg: "" })); }} placeholder="ชั่งสินค้าพร้อมบรรจุภัณฑ์" className={`${inputCls} ${errs.weightKg ? "border-[#ee443f]" : ""}`} /><Err msg={errs.weightKg} /></div>
             <div className="sm:col-span-2">

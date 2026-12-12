@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Lock, CheckCircle2 } from "lucide-react";
+import LocationField from "@/components/LocationField";
 import Modal from "@/components/Modal";
 import DateField, { formatThaiDate } from "@/components/DateField";
 import { DESTINATIONS, provinceFromAddress } from "@/lib/geo";
@@ -11,7 +12,7 @@ import DistanceHint from "@/components/DistanceHint";
 import { PRODUCT_CATEGORIES, typesFor, variantsFor, categoryOfType } from "@/lib/master-data";
 import { coldChainWarning, harvestLabel, RIPENESS_LABEL, GRADE_LEVELS, gradeLabel, UNIT_LABEL, PIECE_UNITS, defaultPieceUnit } from "@/lib/produce";
 import type { ProductCategory, QuantityUnit, Ripeness } from "@/lib/types";
-import { AlertTriangle, MapPin } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { findBranch } from "@/lib/branches";
 import type { OriginBranch } from "@/lib/logistic-org";
 import type { Supplier, Batch } from "@/lib/types";
@@ -246,10 +247,6 @@ export default function RoundForm({
     const prov = provinceFromAddress(v);
     const hit = prov ? DESTINATIONS.find((d) => d.province === prov || d.name === prov) : undefined;
     if (hit && hit.name !== destination) { onDest(hit.name); autoDest.current = true; }
-  }
-  function useDestLocation() {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((p) => onDestGps(`${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)}`));
   }
 
   // Distance = recipient address − origin branch (Thai Post doc 9 Oct 2026), recomputed whenever
@@ -591,7 +588,7 @@ export default function RoundForm({
             ) : null}
             <div>
               <label className={labelCls}>{harvestLabel(category)}{req}</label>
-              <DateField value={cutDate} onChange={onCut} className={inputCls} invalid={!!errs.cutDate} max={todayBangkok()} />
+              <DateField value={cutDate} onChange={onCut} className={inputCls} invalid={!!errs.cutDate} max={todayBangkok()} quick={["today", "yesterday"]} />
               <Err msg={errs.cutDate} />
               {harvestFlag ? <p className="mt-1 text-[12px] text-amber-700">{harvestFlag}</p> : null}
             </div>
@@ -667,7 +664,7 @@ export default function RoundForm({
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className={labelCls}>วันที่จัดส่ง{req}</label>
-            <DateField value={shipDate} onChange={(v) => { setShipDate(v); setErrs((x) => ({ ...x, shipDate: "" })); }} className={inputCls} invalid={!!errs.shipDate} min={cutDate || undefined} />
+            <DateField value={shipDate} onChange={(v) => { setShipDate(v); setErrs((x) => ({ ...x, shipDate: "" })); }} className={inputCls} invalid={!!errs.shipDate} min={cutDate || undefined} quick={["today", "tomorrow"]} />
             <Err msg={errs.shipDate} />
           </div>
           <div>
@@ -682,12 +679,10 @@ export default function RoundForm({
             <Err msg={errs.destAddress} />
           </div>
           <div>
-            <label className={labelCls}>พิกัดปลายทาง</label>
-            <div className="flex gap-2">
-              <input value={destGps} onChange={(e) => onDestGps(e.target.value)} placeholder="13.7367, 100.5602" className={`${inputCls} min-w-0 flex-1 ${errs.destGps ? "border-[#ee443f]" : ""}`} />
-              <button type="button" onClick={useDestLocation} title="ใช้ตำแหน่งปัจจุบัน" className="grid size-[42px] shrink-0 place-items-center rounded-[8px] border border-gray-300 text-slate-500 hover:bg-gray-50"><MapPin size={16} /></button>
-            </div>
-            <p className="mt-1 text-[11px] text-slate-400">ไม่บังคับ · แม่นที่สุด · วางพิกัดหรือลิงก์แชร์จาก Google Maps ได้</p>
+            <span className={labelCls}>พิกัดปลายทาง <span className="font-normal text-slate-400">(ไม่บังคับ)</span></span>
+            <LocationField value={destGps} onChange={onDestGps} invalid={!!errs.destGps} inputClassName={`${inputCls} ${errs.destGps ? "border-[#ee443f]" : ""}`}
+              here="second" autoLocate={false} shortLinks="parent" hintAddress={`${destAddress} ${destination}`} pickerTitle="ปักหมุดที่อยู่ผู้รับ" placeholder="เช่น 13.73670, 100.56020" />
+            <p className="mt-1 text-[11px] text-slate-400">ปักหมุดบ้านผู้รับ ระยะทางจะแม่นที่สุด</p>
             <Err msg={errs.destGps} />
           </div>
           <div>

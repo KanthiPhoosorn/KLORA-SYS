@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import DateField from "@/components/DateField";
+
+const todayTH = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { CLAIM_SENT_TO, CLAIM_OUTCOMES, MAX_CLAIM_NOTE, splitSentTo } from "@/lib/claims-meta";
@@ -46,7 +49,7 @@ export default function ClaimOutcome({ id, value, accent }: { id: string; value:
         </div>
         {kind === "other" ? <input value={other} maxLength={60} onChange={(e) => setOther(e.target.value)} placeholder="ระบุผู้ที่ส่งเรื่องให้" className={`${box} mt-2`} /> : null}
       </div>
-      <label className="block"><span className={lbl}>วันที่ส่ง</span><input type="date" value={sentAt} onChange={(e) => setSentAt(e.target.value)} className={box} /></label>
+      <div><span className={lbl}>วันที่ส่ง</span><DateField value={sentAt} onChange={setSentAt} className={box} quick={["today", "yesterday"]} max={todayTH()} /></div>
       <div>
         <span className={lbl}>ผล</span>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="ผล">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { MonthField } from "@/components/DateField";
 import { useRouter } from "next/navigation";
 import { Loader2, Check } from "lucide-react";
 import { farmMonthlyCarbon, dynamicFlowerEF, FLOWER_EF_DEFAULT } from "@/lib/carbon-kyn";
@@ -86,7 +87,7 @@ export default function FarmMonthlyForm({
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div>
           <label className={labelCls}>เดือนที่รายงาน</label>
-          <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className={inputCls} />
+          <MonthField value={month} onChange={setMonth} className={inputCls} />
         </div>
         {FIELDS.map((f) => (
           <div key={f.key}>
