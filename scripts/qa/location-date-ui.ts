@@ -175,6 +175,11 @@ const thaiLong = (iso: string) => { const [y, m, d] = iso.split("-").map(Number)
     const yday = bangkokDay(-1);
     await tap(d, "เมื่อวาน", "body", true);
     log("เมื่อวาน sets the date in one click, shown in Thai", (await text(d)).includes(thaiLong(yday)), thaiLong(yday));
+    await d.mouse.click(cutBox.x, cutBox.y);
+    await d.keyboard.press("Backspace");
+    await sleep(200);
+    log("Backspace clears a date", !(await text(d)).includes(thaiLong(yday)));
+    await tap(d, "เมื่อวาน", "body", true);
     const chips = (await d.evaluate(`Array.from(document.querySelectorAll("button")).map((b) => b.innerText.trim()).filter((t) => ["วันนี้", "เมื่อวาน", "พรุ่งนี้"].includes(t))`)) as string[];
     log("quick days: cut date วันนี้ + เมื่อวาน, ship date วันนี้ + พรุ่งนี้", chips.filter((c) => c === "วันนี้").length === 2 && chips.includes("เมื่อวาน") && chips.includes("พรุ่งนี้"), chips.join(","));
     const order = (await d.evaluate(`(() => { const f = document.querySelector('[data-location-field]'); return f ? Array.from(f.querySelectorAll("button")).map((b) => b.innerText.trim()).slice(0, 2) : []; })()`)) as string[];

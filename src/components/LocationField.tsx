@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { LocateFixed, MapPinned, X, Loader2 } from "lucide-react";
 import TileMap from "@/components/TileMap";
 import { parseLatLng, isShortMapsLink } from "@/lib/latlng";
@@ -107,16 +108,17 @@ export function MapPicker({ start, hint, hintAddress, autoLocate = true, title =
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") closeRef.current(); };
-    window.addEventListener("keydown", k);
+    // first in line (capture), so Esc closes only the map, not a window the field sits in
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); closeRef.current(); } };
+    window.addEventListener("keydown", k, true);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => { window.removeEventListener("keydown", k); document.body.style.overflow = overflow; };
+    return () => { window.removeEventListener("keydown", k, true); document.body.style.overflow = overflow; };
   }, []);
 
   const close = mid.z >= 12;
   return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/45 sm:items-center sm:p-5" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/45 sm:items-center sm:p-5" onClick={(e) => { e.stopPropagation(); onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}
         className="flex h-[100dvh] w-full flex-col bg-white sm:h-auto sm:max-w-2xl sm:rounded-2xl sm:shadow-2xl">
         <div className="flex items-center justify-between px-4 pb-2 pt-3 sm:px-5 sm:pt-4">
@@ -261,7 +263,7 @@ export default function LocationField({
           <button type="button" onClick={() => setTyping(true)} className="text-[12px] text-slate-500 underline underline-offset-2 hover:text-slate-700">พิมพ์หรือวางพิกัดเอง</button>
         </>
       )}
-      {picking ? (
+      {picking ? createPortal(
         <MapPicker
           start={pin}
           hint={hint ?? null}
@@ -270,7 +272,8 @@ export default function LocationField({
           title={pickerTitle}
           onClose={() => setPicking(false)}
           onPick={(p) => { onChange(fmt(p)); setMsg(""); setTyping(false); setPicking(false); }}
-        />
+        />,
+        document.body,
       ) : null}
     </div>
   );

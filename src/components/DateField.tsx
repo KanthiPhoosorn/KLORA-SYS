@@ -82,9 +82,10 @@ export default function DateField({
           max={max}
           onChange={(e) => onChange(e.target.value)}
           onClick={open}
-          // typing would go into the browser's hidden mm/dd/yyyy box; Enter or Space opens the calendar instead
+          // typing would go into the browser's hidden mm/dd/yyyy box: Enter or Space opens the calendar, Backspace clears
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+            else if (e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); onChange(""); }
             else if (e.key !== "Tab" && e.key !== "Escape") e.preventDefault();
           }}
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"

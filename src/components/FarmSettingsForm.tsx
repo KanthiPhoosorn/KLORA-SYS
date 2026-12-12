@@ -290,11 +290,13 @@ export default function FarmSettingsForm({ supplier }: { supplier: Supplier }) {
     e.preventDefault();
     const ce = certErrors(certs);
     setCertErrs(ce);
-    const gpsBad = !p.gps.trim() ? "กรุณาปักหมุดที่ตั้งฟาร์ม" : !parseLatLng(p.gps) ? "พิกัดไม่ถูกต้อง กดปักหมุดบนแผนที่แทนได้" : "";
+    // an empty pin still saves (a farm without one may be fixing something else); text that is not a place does not
+    const pin = p.gps.trim() ? parseLatLng(p.gps) : null;
+    const gpsBad = p.gps.trim() && !pin ? "พิกัดไม่ถูกต้อง กดปักหมุดบนแผนที่แทนได้" : "";
     setGpsErr(gpsBad);
+    if (gpsBad) document.querySelector("[data-location-field]")?.scrollIntoView({ block: "center", behavior: "smooth" });
     if (Object.keys(ce).length || gpsBad) return;
-    const pin = parseLatLng(p.gps)!;
-    const [la, ln] = [String(pin.lat), String(pin.lng)];
+    const [la, ln] = pin ? [String(pin.lat), String(pin.lng)] : ["", ""];
     // contact: สร้างจากเบอร์โทร + Line ID เดิม (ฟอร์มนี้ไม่ได้โชว์ Line ID) — ไม่ส่งถ้าว่างเพื่อไม่ล้างของเดิม
     const contactParts = [p.phone && `โทร ${p.phone}`, supplier.lineId && `LINE ${supplier.lineId}`].filter(Boolean);
     const cleanFts = fts
